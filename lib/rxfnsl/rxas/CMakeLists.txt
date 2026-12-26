@@ -32,7 +32,7 @@ if(NOT CREXX_BOOTSTRAP_PRODUCERS)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/catalog scratch test"
         -P "${CMAKE_SOURCE_DIR}/tools/tests/check_rxas_catalog_scratch.cmake")
     set_tests_properties(llrxascataloggen_scratch PROPERTIES
-      LABELS "unit;build;rxas;smoke" TIMEOUT 30)
+      LABELS "unit;build;rxas;smoke" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS llrxascataloggen_scratch
       TARGETS llrxascataloggen test_llrxascataloggen_no_tmpfile)
     crexx_finalize_directory_qa_tiers()
@@ -87,10 +87,10 @@ foreach(_module IN LISTS _modules)
   endif()
   crexx_member_imports(${_stage_prefix}rxfnsl_rxas _include _deps)
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
-    COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
+    COMMAND $<TARGET_FILE:rxc-b> ${_flags} -x --no-exe-import
       -i "${_include}" -o "${_module}" "${_source}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${_module}"
-    DEPENDS rxc rxas ${_stage_prefix}rxfnsl_rxas_imports ${_import_files} ${_deps} "${_source}"
+    DEPENDS rxc-b rxas ${_stage_prefix}rxfnsl_rxas_imports ${_import_files} ${_deps} "${_source}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
   list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
 endforeach()
@@ -131,5 +131,8 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   add_dependencies(${_stage_prefix}rxfnsl_rxas ${_stage_prefix}rxfnsl_linker_members)
 endif()
 if(NOT CREXX_BOOTSTRAP_PRODUCERS)
+  # The catalogue fingerprint is checked even when all members are restored.
+  add_custom_target(rxfnsl_rxas_members DEPENDS ${_bins} "${_catalog}")
+  add_dependencies(rxfnsl_rxas_members rxfnsl_rxas)
   crexx_install_bytecode(${_stage_prefix}rxfnsl_rxas "${_publish_image}")
 endif()

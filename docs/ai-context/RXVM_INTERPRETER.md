@@ -228,6 +228,13 @@ The execution of a program within `rxvm` is handled in discrete phases (as defin
 6. **Execution**: `rxvm_run()` / `rxvm_call()` invoke a target procedure
    (typically `main`) and launch the main interpreter loop.
 
+The C API returns `-1` for a missing `main`. A program can also return that
+value, including when a wide integer narrows to a C `int`. The VM command
+and standalone Forge executables report a negative launch failure as status
+`2` until the command's `main` frame is entered. Initializer entry does
+not count. After entry they pass signed RETURN and EXIT results through to
+the host, which exposes the low eight bits on POSIX.
+
 Each module overlay carries an initializer state of `UNINITIALIZED`,
 `INITIALIZING`, `READY`, or `FAILED`. Multiple initializer records in one
 module execute in metadata/source declaration order. A failure poisons that
@@ -3259,8 +3266,8 @@ static forged-package binder under `interpreter/jit/`:
     (`CREXX_RXVM_JIT_CACHE`, disabled with `0`/`off`).
   - `--no-jit` (or `CREXX_RXVM_JIT=0`): disables runtime JIT compilation and
     bypasses pre-forged native entries (forcing pure bytecode interpretation).
-- **Native Forge in [QA packages](../QA.md#package-owners)**. The packaging
-  wrapper sets `CREXX_QA_FORGE_CPU=x86-64` for x64 runners. For native AOT
+- **Native Forge in [hosted builds](../QA.md#reusing-build-inputs)**. The
+  workflow sets `CREXX_QA_FORGE_CPU=x86-64` for x64 runners. For native AOT
   emission this keeps the OS and ABI and clears builder-specific CPU features.
   Forge confirms the selected target on standard error after writing each
   object. Other nonempty values and an incompatible native target fail

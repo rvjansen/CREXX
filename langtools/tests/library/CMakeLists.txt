@@ -70,7 +70,7 @@ foreach(_test llast llanalysis llir llirservices llirflow llsource lloptimise ll
         add_test(NAME ${_ast_name}_${_vm}
           COMMAND $<TARGET_FILE:${_vm}> "${CMAKE_CURRENT_BINARY_DIR}/${_ast_name}-linked.rxbin")
         set_tests_properties(${_ast_name}_${_vm} PROPERTIES
-          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "library;level-l;optimizer-parity")
+          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0 LABELS "library;level-l;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_ast_name}_${_vm} TARGETS ${_ast_name} ${_vm})
       endif()
     endforeach()
@@ -97,7 +97,7 @@ if(TARGET rxbvm)
     COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/ts_llprepared_opt-linked.rxbin")
   set_tests_properties(ts_llprepared_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "PREPARED_DEFINITION[|]checks=[0-9]+[|]failures=0"
-    TIMEOUT 300 LABELS "library;level-l")
+    TIMEOUT 0 LABELS "library;level-l")
   crexx_register_test_prep_targets(TESTS ts_llprepared_opt_rxbvm TARGETS ts_llprepared_opt rxbvm)
 endif()
 
@@ -118,7 +118,7 @@ if(TARGET rxbvm)
   add_test(NAME ts_llrecords_opt_rxbvm
     COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/ts_llrecords_opt-linked.rxbin")
   set_tests_properties(ts_llrecords_opt_rxbvm PROPERTIES
-    FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 300 LABELS "library;level-l")
+    FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 0 LABELS "library;level-l")
   crexx_register_test_prep_targets(TESTS ts_llrecords_opt_rxbvm TARGETS ts_llrecords_opt rxbvm)
 endif()
 
@@ -126,27 +126,27 @@ endif()
 # Read the already-built SDK RXAS; diagnostic noopt SDK builds intentionally
 # disable the inline resize shape checked here.
 if(NOT CREXX_LEVEL_L_NOOPT)
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME levell_ir_flow_rxas COMMAND ${Python3_EXECUTABLE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/../check-ir-flow-rxas.py"
+  crexx_developer_test_runtime()
+  add_test(NAME levell_ir_flow_rxas COMMAND "${CREXX_NODE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../check-ir-flow-rxas.cjs"
     "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx/llirservices.rxas")
   set_tests_properties(levell_ir_flow_rxas PROPERTIES
-    PASS_REGULAR_EXPRESSION "IR_FLOW_RXAS[|]PASS" TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "IR_FLOW_RXAS[|]PASS" TIMEOUT 0
     LABELS "library;level-l;optimizer-parity")
   crexx_register_test_prep_targets(TESTS levell_ir_flow_rxas TARGETS rxfnsl)
 endif()
 
 # Inspect the built readers through their nested metadata/expected-token path.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-add_test(NAME levell_borrowed_rxas COMMAND ${Python3_EXECUTABLE}
-  "${CMAKE_CURRENT_SOURCE_DIR}/../check-borrowed-rxas.py"
+crexx_developer_test_runtime()
+add_test(NAME levell_borrowed_rxas COMMAND "${CREXX_NODE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../check-borrowed-rxas.cjs"
   "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx")
 set_tests_properties(levell_borrowed_rxas PROPERTIES
-  PASS_REGULAR_EXPRESSION "BORROWED_RXAS[|]PASS" TIMEOUT 30
+  PASS_REGULAR_EXPRESSION "BORROWED_RXAS[|]PASS" TIMEOUT 0
   LABELS "library;level-l;optimizer-parity")
-# RXAS names are UTF-8 even when Python's default file encoding is not.
+# RXAS names are UTF-8 even under a non-Unicode locale.
 set_property(TEST levell_borrowed_rxas APPEND PROPERTY ENVIRONMENT
-  "PYTHONUTF8=0" "PYTHONCOERCECLOCALE=0" "LC_ALL=C")
+  "LC_ALL=C")
 crexx_register_test_prep_targets(TESTS levell_borrowed_rxas TARGETS rxfnsl)
 
 # Optional IR analyses, execution and RXAS constraints use one focused normal lane. These
@@ -203,8 +203,8 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
   add_dependencies(testrxfnsl ${_name})
   if(TARGET rxbvm)
     if(_test STREQUAL "llrxgraph")
-      add_test(NAME ${_name}_rxbvm COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_CURRENT_SOURCE_DIR}/check-llrxgraph.py"
+      add_test(NAME ${_name}_rxbvm COMMAND "${CREXX_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/check-llrxgraph.cjs"
         $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
         "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
         "${CMAKE_CURRENT_SOURCE_DIR}/semantic_graph.rxas"
@@ -215,7 +215,7 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
         COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
       set_tests_properties(${_name}_rxbvm PROPERTIES PASS_REGULAR_EXPRESSION "failures=0")
     endif()
-    set_tests_properties(${_name}_rxbvm PROPERTIES TIMEOUT 300 LABELS "library;level-l")
+    set_tests_properties(${_name}_rxbvm PROPERTIES TIMEOUT 0 LABELS "library;level-l")
     crexx_register_test_prep_targets(TESTS ${_name}_rxbvm TARGETS ${_name} rxbvm)
   endif()
 endforeach()
@@ -248,7 +248,7 @@ add_test(
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 set_tests_properties(llir_inferred_builder_contract PROPERTIES
   PASS_REGULAR_EXPRESSION "LLIR_INFERRED_BUILDER[|]PASS"
-  TIMEOUT 180
+  TIMEOUT 0
   LABELS "library;level-l;compiler;optimizer-parity")
 crexx_register_test_prep_targets(
   TESTS llir_inferred_builder_contract

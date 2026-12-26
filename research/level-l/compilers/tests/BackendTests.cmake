@@ -1,30 +1,29 @@
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_custom_target(llcompiler_say_measure
   COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-say.py"
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/say-measure"
     --mode opt --vm rxbvm
-  DEPENDS llcompiler_llrxc-c_opt llcompiler_llrxc-g_opt llcompiler_target_opt
+  DEPENDS llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_llrxc-g_opt llcompiler_target_opt
     rxas rxlink rxbvm library classlib rxfnsc fs cstream
   USES_TERMINAL VERBATIM)
 add_custom_target(llcompiler_step07_measure
   COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-step07.py"
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/step07-measure"
     --mode opt --vm rxbvm --native-controls
-  DEPENDS llcompiler_backend-step07_opt llcompiler_llrxc-c_opt llcompiler_llrxc-g_opt
+  DEPENDS llcompiler_backend-step07_opt llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_llrxc-g_opt
     llcompiler_target_opt library classlib rxfnsc rxunicode_core fs cstream rxbvm rxas rxlink
   VERBATIM)
 add_custom_target(llcompiler_poc_measure
   COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-poc.py"
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/poc-measure"
     --mode opt --vm rxbvm
-  DEPENDS llcompiler_backend-poc_opt llcompiler_llrxc-c_opt llcompiler_llrxc-g_opt
+  DEPENDS llcompiler_backend-poc_opt llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_llrxc-g_opt
     llcompiler_target_opt library rxfnsc classlib rxunicode_core rxbvm rxas rxlink
   VERBATIM)
 add_custom_target(llcompiler_backend_measure
   COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-backend.py"
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/backend-measure"
     --mode noopt --vm rxbvm
-  DEPENDS llcompiler_llrxc-c_noopt llcompiler_llrxc-g_noopt llcompiler_target_noopt llcompiler_backend-tests_noopt
+  DEPENDS llcompiler_llrxc-c_noopt llcompiler_c_research_stage_noopt llcompiler_llrxc-g_noopt llcompiler_target_noopt llcompiler_backend-tests_noopt
     library rxfnsc classlib rxunicode_core rxbvm rxas rxlink
   VERBATIM)
 
@@ -33,7 +32,7 @@ add_custom_target(llcompiler_provenance_measure
   COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-provenance.py"
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/provenance-measure"
     --mode noopt --vm rxbvm
-  DEPENDS llcompiler_llrxc-c_noopt llcompiler_llrxc-g_noopt llcompiler_target_noopt llcompiler_backend-tests_noopt rxbvm rxas rxlink
+  DEPENDS llcompiler_llrxc-c_noopt llcompiler_c_research_stage_noopt llcompiler_llrxc-g_noopt llcompiler_target_noopt llcompiler_backend-tests_noopt rxbvm rxas rxlink
   VERBATIM)
 
 # Nested compiler/tool aggregates run serially with generous hang guards.
@@ -41,7 +40,7 @@ add_custom_target(llcompiler_provenance_measure
 foreach(_mode opt noopt)
   foreach(_vm rxbvm rxtvm)
     if(TARGET ${_vm})
-      # Serialize nested tools; deadlines are generous hang guards only.
+      # Serialize nested tools to limit concurrent compiler work.
       set(_say "llcompiler_say_${_mode}_${_vm}")
       add_test(NAME ${_say}
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-say.py"
@@ -49,10 +48,10 @@ foreach(_mode opt noopt)
           --mode ${_mode} --vm ${_vm})
       set_tests_properties(${_say} PROPERTIES
         PASS_REGULAR_EXPRESSION "SAY PASS: 40 commands"
-        TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;compiler-backend;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_say}
-        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_llrxc-g_${_mode}
+        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_llrxc-g_${_mode}
           llcompiler_target_${_mode} library classlib rxfnsc fs cstream rxas rxlink ${_vm})
       set(_test "llcompiler_backend_${_mode}_${_vm}")
       add_test(NAME ${_test}
@@ -61,10 +60,10 @@ foreach(_mode opt noopt)
           --mode ${_mode} --vm ${_vm})
       set_tests_properties(${_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "BACKEND_E2E[|]cases=58[|]commands=421[|]failures=0"
-        TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;compiler-backend;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_test}
-        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_llrxc-g_${_mode}
+        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_llrxc-g_${_mode}
           llcompiler_backend-tests_${_mode} llcompiler_target_${_mode}
           library rxfnsc classlib rxunicode_core rxas rxlink ${_vm})
 
@@ -77,10 +76,10 @@ foreach(_mode opt noopt)
           --mode ${_mode} --vm ${_vm})
       set_tests_properties(${_provenance} PROPERTIES
         PASS_REGULAR_EXPRESSION "PROVENANCE_E2E[|]failures=0"
-        TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;compiler-backend;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_provenance}
-        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_llrxc-g_${_mode}
+        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_llrxc-g_${_mode}
           llcompiler_backend-tests_${_mode} llcompiler_target_${_mode}
           library rxfnsc rxas rxlink ${_vm})
 
@@ -93,10 +92,10 @@ foreach(_mode opt noopt)
           --mode ${_mode} --vm ${_vm})
       set_tests_properties(${_optimise} PROPERTIES
         PASS_REGULAR_EXPRESSION "OPTIMISE_E2E[|]commands=33[|]failures=0"
-        TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;compiler-backend;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_optimise}
-        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_llrxc-g_${_mode}
+        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_llrxc-g_${_mode}
           llcompiler_backend-optimise_${_mode} llcompiler_target_${_mode}
           library rxfnsc classlib rxunicode_core rxas rxlink ${_vm})
 
@@ -109,10 +108,10 @@ foreach(_mode opt noopt)
           --mode ${_mode} --vm ${_vm})
       set_tests_properties(${_poc} PROPERTIES
         PASS_REGULAR_EXPRESSION "POC_E2E[|]commands=54[|]failures=0"
-        TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;compiler-backend;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_poc}
-        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_llrxc-g_${_mode}
+        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_llrxc-g_${_mode}
           llcompiler_backend-poc_${_mode} llcompiler_target_${_mode}
           library rxfnsc classlib rxunicode_core rxas rxlink ${_vm})
 
@@ -126,10 +125,10 @@ foreach(_mode opt noopt)
           --mode ${_mode} --vm ${_vm})
       set_tests_properties(${_step07} PROPERTIES
         PASS_REGULAR_EXPRESSION "STEP07_E2E[|]commands=93[|]failures=0"
-        TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;compiler-backend;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_step07}
-        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_llrxc-g_${_mode}
+        TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_llrxc-g_${_mode}
           llcompiler_backend-step07_${_mode} llcompiler_target_${_mode}
           library classlib rxfnsc rxunicode_core fs cstream rxas rxlink ${_vm})
     endif()

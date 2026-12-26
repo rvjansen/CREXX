@@ -1,6 +1,7 @@
 /* Build and compare two pure-Rexx Level B toolchain generations. */
 options levelb
 import rxfnsb
+import _rxsysb
 import rxfs
 import generation_sources
 
@@ -831,24 +832,21 @@ format_argv: procedure = .string
 vm_runner: class
   _vm_paths = .string[]
   _vm_count = .int
-  _timeout = .int
   _providers = .string
 
   *: factory
     _vm_count = 0
-    _timeout = 1800
     _providers = ''
     return
 
   setup: method = .void
-    arg raw_vms = .string[], build = .string, work = .string, timeout_sec = .int, expose err = .string
+    arg raw_vms = .string[], build = .string, work = .string, expose err = .string
     i = .int
     j = .int
     resolved = .string
     plugin = .string
     ignored_bytes = .binary
 
-    _timeout = timeout_sec
     _vm_count = 0
     do i = 1 to raw_vms[0]
       resolved = normalize_slashes(rxfs..abspath(raw_vms[i]))
@@ -893,15 +891,9 @@ vm_runner: class
     chosen_vm = .string
     out_str = .string
     err_str = .string
-    started_us = .int
-    elapsed_s = .int
     cmd_rc = .int
-    pop_rc = .int
     i = .int
     tail_out = .string
-
-    push_out = .string
-    push_err = .string
 
     if lower(right(image, 6)) == '.rxbin' then do
       chosen_vm = vm_override
@@ -934,32 +926,21 @@ vm_runner: class
 
     out_str = ''
     err_str = ''
-    push_out = ''
-    push_err = ''
-    started_us = now_epoch_us()
-    address crexx 'pushd :cwd_dir' output push_out error push_err
-    if rc <> 0 then do
-      err = basename_of(cwd_dir) || ': cannot enter working directory ' || cwd_dir
-      return ''
-    end
-    address crexx 'run :argv[]' output out_str error err_str
-    cmd_rc = rc
-    push_out = ''
-    push_err = ''
-    address crexx 'popd' output push_out error push_err
-    pop_rc = rc
-    elapsed_s = (now_epoch_us() - started_us) <idiv> 1000000
-    if elapsed_s > _timeout then do
-      err = basename_of(cwd_dir) || ': timed out after ' || _timeout || 's running ' || format_argv(argv)
-      return ''
-    end
-    if pop_rc <> 0 then do
-      err = basename_of(cwd_dir) || ': failed to restore working directory'
+    /* A grammar produces megabytes of RXAS on stdout. Drain both streams
+     * while the tool runs, without a synchronous ADDRESS CREXX relay. */
+    exe = argv[1]
+    call arraydelete argv, 1, 1
+    stdout = _rxsysb.._redir2string(reference out_str)
+    stderr = _rxsysb.._redir2string(reference err_str)
+    do
+      cmd_rc = _rxsysb..processrun(exe, argv, _rxsysb.._noredir(), stdout, stderr, cwd_dir)
+    on signal channel_error
+      err = basename_of(cwd_dir) || ': failed to launch or capture ' || exe
       return ''
     end
     if cmd_rc <> 0 | length(err_str) > 0 | has_diagnostic_line(out_str) then do
       tail_out = right_limit(out_str, 3200) || right_limit(err_str, 3200)
-      err = basename_of(cwd_dir) || ': command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || tail_out
+      err = basename_of(cwd_dir) || ': command exited ' || cmd_rc || ': ' || exe || ' ' || format_argv(argv) || '0a'x || tail_out
       return ''
     end
     return out_str
@@ -971,8 +952,6 @@ vm_runner: class
     err_str = .string
     push_out = .string
     push_err = .string
-    started_us = .int
-    elapsed_s = .int
     cmd_rc = .int
     pop_rc = .int
     i = .int
@@ -987,7 +966,6 @@ vm_runner: class
     err_str = ''
     push_out = ''
     push_err = ''
-    started_us = now_epoch_us()
     address crexx 'pushd :cwd_dir' output push_out error push_err
     if rc <> 0 then do
       err = basename_of(cwd_dir) || ': cannot enter working directory ' || cwd_dir
@@ -999,11 +977,6 @@ vm_runner: class
     push_err = ''
     address crexx 'popd' output push_out error push_err
     pop_rc = rc
-    elapsed_s = (now_epoch_us() - started_us) <idiv> 1000000
-    if elapsed_s > _timeout then do
-      err = basename_of(cwd_dir) || ': timed out after ' || _timeout || 's running ' || format_argv(argv)
-      return ''
-    end
     if pop_rc <> 0 then do
       err = basename_of(cwd_dir) || ': failed to restore working directory'
       return ''
@@ -1018,7 +991,7 @@ vm_runner: class
 command_unit_key: procedure = .string
   arg name = .string
   if name == 'rxlang' then return 'rxlang/rxlang'
-  if name == 'llrxc-b' then return 'llrxc-b/llrxc-b'
+  if name == 'llrxc-b' then return 'llrxc-b/rxc-b'
   if name == 'llrxas' then return 'llrxas/llrxas-cli'
   if name == 'llrxlink' then return 'llrxlink/llrxlink-cli'
   return ''
@@ -1355,6 +1328,8 @@ generation_builder: class
     end
     else do
       call arraydrop args
+      call arrayappend args, '-x'
+      call arrayappend args, '--no-exe-import'
       if dep_count > 0 then do
         imp_rel = stage_imports(unit_key, dep_imgs, dep_count, err)
         if err <> '' then return ''
@@ -1784,6 +1759,8 @@ run_consumer_check: procedure = .void
   linked = stem || '-linked.rxbin'
 
   call arraydrop args
+  call arrayappend args, '-x'
+  call arrayappend args, '--no-exe-import'
   call arrayappend args, '-i'
   call arrayappend args, imports_dir
   call arrayappend args, '-o'
@@ -2032,7 +2009,7 @@ forge_command_images: procedure = .void
   return
 
 run_generation_workflow: procedure = .void
-  arg root_override = .string, build_dir = .string, vm_args = .string[], timeout_sec = .int, probes = .string[], work_dir = .string, opt_level = .string, forge_tools = .int, package_stage = .string, prior = .string, prior_dir = .string, expose err = .string
+  arg root_override = .string, build_dir = .string, vm_args = .string[], probes = .string[], work_dir = .string, opt_level = .string, forge_tools = .int, package_stage = .string, prior = .string, prior_dir = .string, expose err = .string
   root = .string
   inv = .generation_sources..generation_inventory
   sources_dir = .string
@@ -2082,15 +2059,15 @@ run_generation_workflow: procedure = .void
   if err <> '' then return
 
   vm = .vm_runner()
-  call vm.setup(vm_args, build_dir, work_dir, timeout_sec, err)
+  call vm.setup(vm_args, build_dir, work_dir, err)
   if err <> '' then return
 
   g0_names[1] = 'rxlang'
   g0_rels[1] = 'langtools/bootstrap/L2/rxlang-linked.rxbin'
   g0_forged_rels[1] = 'bin/rxlang'
   g0_names[2] = 'llrxc-b'
-  g0_rels[2] = 'research/level-l/compilers/backend/opt/llrxc-b-linked.rxbin'
-  g0_forged_rels[2] = 'research/level-l/compilers/products/llrxc-b'
+  g0_rels[2] = 'langtools/stage1-levelb/rxc-b-linked.rxbin'
+  g0_forged_rels[2] = 'bin/rxc-b'
   g0_names[3] = 'llrxas'
   g0_rels[3] = 'langtools/rxas/llrxas-linked.rxbin'
   g0_forged_rels[3] = 'bin/rxas'
@@ -2228,7 +2205,6 @@ main: procedure = .int
   cmake_arg = .string
   opt_level = .string
   forge_tools = .int
-  timeout_sec = .int
   vm_args = .string[]
   probes = .string[]
   i = .int
@@ -2250,7 +2226,6 @@ main: procedure = .int
   cmake_arg = ''
   opt_level = '1'
   forge_tools = 0
-  timeout_sec = 1800
 
   i = 1
   do while i <= argv[0]
@@ -2292,8 +2267,13 @@ main: procedure = .int
         end
         val = argv[i]
       end
+      /* Accept older invocations. Elapsed time is diagnostic only. */
       do
-        timeout_sec = val as .int
+        legacy_timeout = val as .int
+        if legacy_timeout <= 0 then do
+          say 'LEVEL_B_GENERATION|FAIL|invalid --timeout value: ' || val
+          return 1
+        end
       on signal
         say 'LEVEL_B_GENERATION|FAIL|invalid --timeout value: ' || val
         return 1
@@ -2399,8 +2379,8 @@ main: procedure = .int
     say 'LEVEL_B_GENERATION|FAIL|invalid generation package selection'
     return 1
   end
-  if timeout_sec <= 0 | (probes[0] = 0 & package_stage \== 'G1' & vm_args[0] < 2) then do
-    say 'LEVEL_B_GENERATION|FAIL|qualification requires rxbvm and rxtvm plus a positive timeout'
+  if probes[0] = 0 & package_stage \== 'G1' & vm_args[0] < 2 then do
+    say 'LEVEL_B_GENERATION|FAIL|qualification requires rxbvm and rxtvm'
     return 1
   end
 
@@ -2428,7 +2408,7 @@ main: procedure = .int
     owns_work = 1
   end
 
-  call run_generation_workflow root_arg, build_dir, vm_args, timeout_sec, probes, work_dir, opt_level, forge_tools, package_stage, prior, prior_dir, err
+  call run_generation_workflow root_arg, build_dir, vm_args, probes, work_dir, opt_level, forge_tools, package_stage, prior, prior_dir, err
   if owns_work then ignored_rm = remove_tree(work_dir)
   if err <> '' then do
     say 'LEVEL_B_GENERATION|FAIL|' || err

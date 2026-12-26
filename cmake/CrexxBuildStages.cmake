@@ -43,16 +43,16 @@ crexx_add_build_stage(stage-c0-native
 
 crexx_add_build_stage(stage-0-boot
         DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
-        REQUIRED_TARGETS stage-c0-native rxc rxas-boot rxbvm rxcpack llrxascataloggen
+        REQUIRED_TARGETS stage-c0-native rxc-boot rxas-boot rxbvm rxcpack llrxascataloggen
             crexx-import-image rxpa-contract crexx-provider-package llrxlink_seed)
 
 crexx_add_build_stage(stage-1-toolchain
         DESCRIPTION "Rexx tools built from Stage 0"
-        REQUIRED_TARGETS stage-0-boot rxlink rxas rxlang rxdas crexx-contract)
+        REQUIRED_TARGETS stage-0-boot rxlink rxas rxlang rxdas crexx-contract rxc-b rxc)
 
 crexx_add_build_stage(stage-c1-toolchain
         DESCRIPTION "C1 core toolchain"
-        REQUIRED_TARGETS rxc rxc-c rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
+        REQUIRED_TARGETS rxc rxc-b rxc-boot rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
         OPTIONAL_TARGETS rxtvm rxlean)
 
 crexx_add_build_stage(stage-b0-bootstrap
@@ -71,7 +71,7 @@ crexx_add_build_stage(stage-c-rexx-tools
         DESCRIPTION "C core REXX-based tools and Level C library"
         # rxfnsc's imports select the dynamic stream provider. Native consumers
         # also need its static archive in a freshly built product payload.
-        REQUIRED_TARGETS rxfnsc cstream_static rexxscript rxpp rxdb
+        REQUIRED_TARGETS rxfnsc cstream_static rxc-c llrexx llrexx_bytecode llctarget llcbrowser llccompiler llcdynamic rexxscript rxpp rxdb
         OPTIONAL_TARGETS rxpp_sh)
 
 crexx_add_build_stage(stage-g-library
@@ -88,13 +88,12 @@ crexx_add_build_stage(stage-l-libraries
         REQUIRED_TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute)
 crexx_add_build_stage(stage-l-tools
         DESCRIPTION "Level L generator and callable tooling"
-        REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta
-        OPTIONAL_TARGETS rxlink rxas rxdas crexx-contract)
+        REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta llbcompiler
+        OPTIONAL_TARGETS rxlink rxas rxdas crexx-contract rxc-b rxc)
 if(CREXX_BUILD_RESEARCH_COMPILERS)
     crexx_add_build_stage(stage-research-compilers
         DESCRIPTION "Explicitly selected experimental compilers"
-        OPTIONAL_TARGETS llbcompiler llccompiler llgcompiler llctarget llcdynamic llrxc-b llrxc-c llrexx llrxc-g
-            llcompiler_llcbrowser_opt llcontract_runtime_package)
+        OPTIONAL_TARGETS llgcompiler llrxc-g)
 endif()
 
 # The installer consumes the rxvm compatibility alias as a file.
@@ -104,7 +103,9 @@ crexx_add_build_stage(stage-product
             stage-1-toolchain
             rxvm
             compiler_exit_bin rxpp_support_files
+            rxc-b
             rxc-c
+            llbcompiler
             crexx-provider-package
             stage-c-rexx-tools
             stage-g-library

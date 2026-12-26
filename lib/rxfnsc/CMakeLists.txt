@@ -156,7 +156,7 @@ foreach(MOD IN LISTS RXFNSC_MODULES)
 endforeach()
 
 set(RXFNSC_MEMBER_BUILD_DEPS
-  rxc
+  rxc-b
   rxas
   rxfnsc_imports
 )
@@ -299,7 +299,7 @@ foreach(_binfile IN LISTS RXFNSC_BINS)
       "${_rxfnsc_primary_source}"
       "${_member_source}"
     ${_rxfnsc_stage_source_commands}
-    COMMAND $<TARGET_FILE:rxc>
+    COMMAND $<TARGET_FILE:rxc-b>
     --no-exe-import
     -i "${RXFNSC_IMPORT_ROOT}"
     -o "${_basename}"
@@ -364,6 +364,7 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} "-DINPUT=${_rxfnsc_publish_temp}" "-DOUTPUT=${_rxfnsc_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_rxfnsc_link_image}" "${CREXX_PUBLISH_SCRIPT}"
+    cstream fs "$<TARGET_FILE:cstream>" "$<TARGET_FILE:fs>"
   COMMENT "Publishing consolidated rxfnsc runtime library image ..."
   VERBATIM
 )
@@ -375,7 +376,7 @@ add_custom_target(rxfnsc ALL
 # Export the exact co-output set without creating a second compilation rule.
 set_property(TARGET rxfnsc PROPERTY CREXX_RXFNSC_MEMBER_RXAS "${RXFNSC_MEMBER_RXAS}")
 
-add_dependencies(rxfnsc library classlib)
+add_dependencies(rxfnsc library classlib cstream fs)
 
 add_subdirectory(tests_functional)
 crexx_install_bytecode(rxfnsc "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin")

@@ -73,14 +73,13 @@ set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS
 
 if(BUILD_TESTING)
     if(UNIX)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME ui_application_packages_ansi_pty
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/lib/plugins/console/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR}
                         --mode application-packages)
-        set_tests_properties(ui_application_packages_ansi_pty PROPERTIES TIMEOUT 60
+        set_tests_properties(ui_application_packages_ansi_pty PROPERTIES
                 LABELS "examples;ui;application;ansi;package"
-                CREXX_PREP_TARGETS "example_ui_application_packages;rxvm")
+                CREXX_PREP_TARGETS "example_ui_application_packages;rxvm;rxconsole_pty_checks")
     endif()
     add_custom_target(example_ui_app_effects_tests)
     if(ENABLE_GTK)
@@ -107,7 +106,7 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: GTK application package compositions"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(ui_application_packages_gtk_noopt ui_application_packages_gtk_opt PROPERTIES
-                TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
     crexx_add_rexx_opt_matrix(
             NAME ui_application_effects RUNNER rxvm

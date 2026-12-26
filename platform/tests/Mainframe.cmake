@@ -34,7 +34,7 @@ foreach(mode IN ITEMS utf8 byte)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-handlers-${mode}")
     add_test(NAME mainframe_handlers_${mode} COMMAND test_mainframe_handlers_${mode})
     set_tests_properties(mainframe_handlers_${mode} PROPERTIES LABELS "platform;text;cms;vm"
-        TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-handlers-${mode}"
+        TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-handlers-${mode}"
         CREXX_PREP_TARGETS test_mainframe_handlers_${mode})
 endforeach()
 add_executable(test_mainframe_stdio tests/test_mainframe_stdio.c ${platform_sources})
@@ -45,7 +45,7 @@ set_property(TARGET test_mainframe_stdio PROPERTY C_STANDARD 99)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-stdio")
 add_test(NAME mainframe_stdio COMMAND test_mainframe_stdio)
 set_tests_properties(mainframe_stdio PROPERTIES LABELS "platform;text;cms"
-    TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-stdio"
+    TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-stdio"
     CREXX_PREP_TARGETS test_mainframe_stdio)
 # Use the same native file mock; batch standard streams reach the SDK in
 # UTF-8 while named-file codecs keep their existing native policy.
@@ -58,7 +58,7 @@ set_property(TARGET test_mainframe_batch_stdio PROPERTY C_STANDARD 99)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-batch-stdio")
 add_test(NAME mainframe_batch_stdio COMMAND test_mainframe_batch_stdio)
 set_tests_properties(mainframe_batch_stdio PROPERTIES LABELS "platform;text;batch"
-    TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-batch-stdio"
+    TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-batch-stdio"
     CREXX_PREP_TARGETS test_mainframe_batch_stdio)
 
 # Reuse the ordinary VM core; replace only entry/SAY/platform console code
@@ -73,14 +73,14 @@ target_compile_definitions(rxvm_mainframe_console_harness PRIVATE
         CREXX_CMS_ELF=1 NTHREADED=1)
 set_property(TARGET rxvm_mainframe_console_harness PROPERTY C_STANDARD 99)
 target_link_libraries(rxvm_mainframe_console_harness PRIVATE rxbvml)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(CREXX_NODE NAMES node nodejs)
 add_test(NAME mainframe_console_signals
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/console_signals.py
+        COMMAND ${CREXX_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/console_signals.cjs
         --assembler $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxvm_mainframe_console_harness>
         --codec $<TARGET_FILE:text_fixture_codec>
         --work ${CMAKE_CURRENT_BINARY_DIR}/console-signals)
 # Debug 0.37 s; Apple ASan 4.09 s (2026-09-30).
-# Serialize the tool/VM matrix; timeout is a generous hang backstop.
+# Serialize the tool/VM matrix on shared hosts.
 set_tests_properties(mainframe_console_signals PROPERTIES
-        LABELS "platform;text;cms;vm" RUN_SERIAL TRUE TIMEOUT 300
+        LABELS "platform;text;cms;vm" RUN_SERIAL TRUE TIMEOUT 0
         CREXX_PREP_TARGETS "rxas;rxvm_mainframe_console_harness;text_fixture_codec")

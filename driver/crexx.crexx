@@ -61,6 +61,7 @@ native=0;forge=0;forgeLean=0;forgeTarget='native';version=0;help=0;compile=0;fil
 execute=1;noRun=0;linking=0;compile=1;optimize=1;nocolor=0;keep=1;decimal=1
 lastfile=0;sourceRoots='';binaryRoots='';importRxas=0;argsStart=0
 linkStripSource=1;linkPreserveInline=0;linkMap='';linkOptionsUsed=0;stripOptionUsed=0
+linkGcProcs=1;gcOptionUsed=0
 diagnosticsMode='';diagnosticLocale=''
 projectMode='';projectOutput='';projectJobs='auto';projectRebuild=0
 lockTimeoutSeconds=300;lockTimeoutUsed=0
@@ -334,6 +335,10 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
            linkStripSource = 1
            stripOptionUsed = 1
 	 end
+	 if fn.i == '-gc-procs' | fn.i == '-no-gc-procs' then do
+           linkGcProcs = (fn.i == '-gc-procs')
+           gcOptionUsed = 1
+	 end
 	 if fn.i = '-link-keep-inline' then do
            linkPreserveInline = 1
            linkOptionsUsed = 1
@@ -448,14 +453,29 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
    libs = libs';'rxpath||'bin'dirsep'classlib'
    libs = libs';'rxpath||'bin'dirsep'classlib_native'
    libs = libs';'rxpath||'bin'dirsep'rxfnsc'
-   libs = libs';'rxpath||'bin'dirsep'rxfnsg'
+   runtimeDir = rxpath || 'bin' || dirsep
+   /* rxfnsg already includes the Unicode core. Supplying both archives
+    * gives the linker two definitions for rxunicode.decode. */
+   if fileExists(runtimeDir || 'rxfnsg.rxbin') then libs = appendSemicolonValue(libs,runtimeDir || 'rxfnsg')
+   else if fileExists(runtimeDir || 'rxunicode-core.rxbin') then libs = appendSemicolonValue(libs,runtimeDir || 'rxunicode-core')
    libs = libs';'rxpath||'bin'dirsep'rexxscript'
+
+   /* These Level C packages are separate from rxvme's embedded libraries.
+    * Offer both to rxlink even for -nocompile. It owns reachability. */
+   classicRuntime = ''
+   if fileExists(runtimeDir || 'llctarget.rxbin') then classicRuntime = runtimeDir || 'llctarget'
+   if fileExists(runtimeDir || 'llcdynamic.rxbin') then classicRuntime = appendSemicolonValue(classicRuntime,runtimeDir || 'llcdynamic')
+   if native | projectMode == 'program' then libs = appendSemicolonValue(libs,classicRuntime)
 
    -- Legacy native plugins remain explicit runtime/native inputs. Providers
    -- declared in RXBIN metadata are discovered from trusted provider roots.
    libs = libs';'rxpath||'bin'dirsep'rx_treemap'
    libs = libs';'rxpath||'bin'dirsep'rx_llist'
-   libs = libs';'rxpath||'bin'dirsep'rx_keyaccess'
+   /* KeyDB now declares rx_keyaccess. Only older installations need the
+    * legacy archive, otherwise a selected provider would be loaded twice. */
+   keyProvider = runtimeDir || 'providers' || dirsep || 'rx_keyaccess'
+   if \fileExists(keyProvider || '.a') & \fileExists(keyProvider || '.lib') then ,
+     libs = appendSemicolonValue(libs,runtimeDir || 'rx_keyaccess')
    runtimeLibs = runtimeLibs';'rxpath||'bin'dirsep'rx_treemap'
    runtimeLibs = runtimeLibs';'rxpath||'bin'dirsep'rx_llist'
    runtimeLibs = runtimeLibs';'rxpath||'bin'dirsep'rx_keyaccess'
@@ -559,6 +579,13 @@ if projectMode = '' & compile then do
   end
 end
 
+if gcOptionUsed & \native & projectMode \== 'program' then do
+  say '--[no-]gc-procs requires --native or --program'
+  return 2
+end
+/* Retained inline bodies can refer to otherwise unreachable procedures. */
+if linkPreserveInline then linkGcProcs = 0
+
 if projectMode <> '' then do
   if lockTimeoutUsed then do
     say '--lock-timeout applies to ordinary source invocations, not --library or --program'
@@ -579,45 +606,12 @@ if projectMode <> '' then do
   end
   projectBinaryRoots = rxpath || lpath
   if binaryRoots <> '' then projectBinaryRoots = projectBinaryRoots || ';' || binaryRoots
-  projectRc = buildProject(projectMode, projectOutput, filenames, projectJobs, projectRebuild, optimize, native, sourceRoots, projectBinaryRoots, binaryRoots, libs, userLibs, importRxas, diagnosticsMode, diagnosticLocale, rxpath, dirsep, platformUpper)
+  projectRc = buildProject(projectMode, projectOutput, filenames, projectJobs, projectRebuild, optimize, native, sourceRoots, projectBinaryRoots, binaryRoots, libs, userLibs, importRxas, diagnosticsMode, diagnosticLocale, rxpath, dirsep, platformUpper, linkGcProcs, linkPreserveInline)
   if projectRc <> 0 then return projectRc
   if forge & projectMode = 'program' then do
     forgeProgOut = .string
     forgeProgArgs = .string[]
-    libsRest = .string
-    modulePath = .string
-    staticModule = .string
-    sep = .int
-    forgeProgOut = projectOutput
-    if forgeTarget = 'wasm32' then forgeProgOut = projectOutput || '.js'
-    else if forgeTarget = 'wasi' then forgeProgOut = projectOutput || '.wasm'
-    else if isWindowsPlatform(platformUpper) then forgeProgOut = projectOutput || '.exe'
-    call appendArrayValue forgeProgArgs, rxpath || 'bin' || dirsep || 'rxforge'
-    if forgeTarget <> 'native' then call appendArrayValue forgeProgArgs, '--target=wasm32'
-    if \optimize then call appendArrayValue forgeProgArgs, '-O0'
-    if linkStripSource then call appendArrayValue forgeProgArgs, '-s'
-    if forgeLean then call appendArrayValue forgeProgArgs, '--lean'
-    call appendArrayValue forgeProgArgs, '-o'
-    call appendArrayValue forgeProgArgs, forgeProgOut
-    call appendArrayValue forgeProgArgs, projectOutput || '.rxbin'
-    libsRest = userLibs
-    do while libsRest <> ''
-      sep = pos(';', libsRest)
-      if sep = 0 then do
-        modulePath = libsRest
-        libsRest = ''
-      end
-      else do
-        modulePath = left(libsRest, sep - 1)
-        libsRest = substr(libsRest, sep + 1)
-      end
-      if modulePath = '' then iterate
-      staticModule = findStaticModule(modulePath)
-      if staticModule <> '' then do
-        call appendArrayValue forgeProgArgs, '-p'
-        call appendArrayValue forgeProgArgs, staticModule
-      end
-    end
+    forgeProgOut = buildForgeArgs(forgeProgArgs, projectOutput, forgeTarget, optimize, linkStripSource, forgeLean, 0, userLibs, 0, rxpath, dirsep, platformUpper)
     address crexx "run :forgeProgArgs[]"
     if rc <> 0 then return rc
     say 'PUBLISHED: forged program' forgeProgOut
@@ -740,6 +734,12 @@ do i=.int(1) to filenames[0]
   optiflag=''; if optimize=0 then optiflag= '-n'
   binaryPath = rxpath||lpath
   if binaryRoots <> '' then binaryPath = binaryPath';'binaryRoots
+  /* Classic sources need the installed runtime on the import path.
+   * Public rxc retains its normal search rules for the other suffixes. */
+  if lower(right(sourceFile,5)) == '.rexx' then do
+    if \native & \forge then runtimeLibs = appendSemicolonValuesUnique(runtimeLibs,classicRuntime)
+  end
+  else if binaryRoots == '' & lpath == 'bin' then binaryPath = ''
 
   binfile = chop_suffix(filename)
   call appendArrayUnique binfiles, binfile
@@ -774,6 +774,8 @@ do i=.int(1) to filenames[0]
     call appendArrayValue rxcArgs, sourceRoots
   end
   if binaryPath <> '' then do
+    /* The installed bin directory is already first in binaryPath. */
+    call appendArrayValue rxcArgs, '--no-exe-import'
     call appendArrayValue rxcArgs, '-i'
     call appendArrayValue rxcArgs, binaryPath
   end
@@ -938,12 +940,16 @@ do i=.int(1) to filenames[0]
           call appendArrayValue staticLinkArgs, '-Wl,--no-whole-archive'
         end
       end
-      else
+      else do
+        /* -l may name the same installed archive with its extension. */
+        if lower(right(modulePath,6)) == '.rxbin' then modulePath = left(modulePath,length(modulePath)-6)
         call appendArrayUnique linkInputs, modulePath
+      end
     end
 
     linkArgs = .string[]
     call appendArrayValue linkArgs, rxpath || 'bin' || dirsep || 'rxlink'
+    if linkGcProcs then call appendArrayValue linkArgs, '--gc-procs'
     if linkStripSource then call appendArrayValue linkArgs, '-s'
     if linkPreserveInline then call appendArrayValue linkArgs, '-i'
     if linkMap <> '' then do
@@ -1103,47 +1109,13 @@ do i=.int(1) to filenames[0]
   else if forge then do
     forgeOutExe = .string
     forgeArgs = .string[]
-    libsRest = .string
-    modulePath = .string
-    staticModule = .string
-    sep = .int
+    forge_command = .string
     delrc = .int
-    forgeOutExe = binfile
-    if forgeTarget = 'wasm32' then forgeOutExe = binfile || '.js'
-    else if forgeTarget = 'wasi' then forgeOutExe = binfile || '.wasm'
-    else if isWindowsPlatform(platformUpper) then forgeOutExe = binfile || '.exe'
-    call appendArrayValue forgeArgs, rxpath || 'bin' || dirsep || 'rxforge'
-    if forgeTarget <> 'native' then call appendArrayValue forgeArgs, '--target=wasm32'
-    if \optimize then call appendArrayValue forgeArgs, '-O0'
-    if linkStripSource then call appendArrayValue forgeArgs, '-s'
-    if forgeLean then call appendArrayValue forgeArgs, '--lean'
-    if verbose > 1 then call appendArrayValue forgeArgs, '--verbose'
-    call appendArrayValue forgeArgs, '-o'
-    call appendArrayValue forgeArgs, forgeOutExe
-    call appendArrayValue forgeArgs, binfile || '.rxbin'
-    libsRest = userLibs
-    do while libsRest <> ''
-      sep = pos(';', libsRest)
-      if sep = 0 then do
-        modulePath = libsRest
-        libsRest = ''
-      end
-      else do
-        modulePath = left(libsRest, sep - 1)
-        libsRest = substr(libsRest, sep + 1)
-      end
-      if modulePath = '' then iterate
-      staticModule = findStaticModule(modulePath)
-      if staticModule <> '' then do
-        call appendArrayValue forgeArgs, '-p'
-        call appendArrayValue forgeArgs, staticModule
-      end
-      else do
-        call appendArrayValue forgeArgs, modulePath
-      end
+    forgeOutExe = buildForgeArgs(forgeArgs, binfile, forgeTarget, optimize, linkStripSource, forgeLean, verbose, userLibs, 1, rxpath, dirsep, platformUpper)
+    if verbose > 1 then do
+      forge_command = renderCommand(forgeArgs, platformUpper)
+      say esc||ANSI_GREEN'rxforge command :'esc||ANSI_RESET forge_command
     end
-    forge_command = renderCommand(forgeArgs, platformUpper)
-    if verbose > 1 then say esc||ANSI_GREEN'rxforge command :'esc||ANSI_RESET forge_command
     address crexx "run :forgeArgs[]"
     if verbose then do
       res = .string
@@ -1220,7 +1192,7 @@ if lower(right(filename,5)) = '.rxpp' then do
       return ''
     end
     sourceLeaf = sourceStem
-    sourceSlash = max(lastpos('/',sourceLeaf),lastpos('\\',sourceLeaf))
+    sourceSlash = max(lastpos('/',sourceLeaf),lastpos('\',sourceLeaf))
     if sourceSlash > 0 then sourceLeaf = substr(sourceLeaf,sourceSlash+1)
     filename = buildDir || dirsep || sourceLeaf
   end
@@ -1437,7 +1409,7 @@ end
 return state
 
 projectActionKey: procedure = .string
-arg mode = .string, output = .string, optimize = .int, sources = .string[], sourceRoots = .string, binaryRoots = .string, dependencyBinaryRoots = .string, libraryInputs = .string, rxc = .string, rxas = .string, rxlink = .string, compileKey = .string
+arg mode = .string, output = .string, optimize = .int, sources = .string[], sourceRoots = .string, binaryRoots = .string, dependencyBinaryRoots = .string, libraryInputs = .string, rxc = .string, rxas = .string, rxlink = .string, compileKey = .string, linkGcProcs = .int, linkPreserveInline = .int
 rest = .string
 item = .string
 sep = .int
@@ -1446,6 +1418,10 @@ state = rxhash..sha256init()
 state = projectKeyText(state, 'crexx-project/v2')
 state = projectKeyText(state, compileKey)
 state = projectKeyText(state, mode)
+if mode == 'program' then do
+  state = projectKeyText(state, linkGcProcs)
+  state = projectKeyText(state, linkPreserveInline)
+end
 state = projectKeyText(state, output)
 state = projectKeyText(state, optimize)
 state = projectKeyText(state, sourceRoots)
@@ -1809,7 +1785,7 @@ end
 return rxhash..sha256finalhex(state)
 
 projectPackageNative: procedure = .int
-arg outputBase = .string, workRoot = .string, projectKey = .string, rxpath = .string, dirsep = .string, platformName = .string, userLibraries = .string
+arg outputBase = .string, workRoot = .string, projectKey = .string, rxpath = .string, dirsep = .string, platformName = .string, userLibraries = .string, linkGcProcs = .int, linkPreserveInline = .int
 driver = .string
 rxbin = .string
 nativeOutput = .string
@@ -1834,6 +1810,8 @@ end
 
 call appendArrayValue argv, driver
 call appendArrayValue argv, '-native'
+if \linkGcProcs then call appendArrayValue argv, '--no-gc-procs'
+if linkPreserveInline then call appendArrayValue argv, '--link-keep-inline'
 call appendArrayValue argv, '-nocompile'
 call appendArrayValue argv, '-noexec'
 call appendArrayValue argv, '-keep'
@@ -1868,7 +1846,7 @@ say 'PUBLISHED: native program' nativeOutput
 return 0
 
 buildProject: procedure = .int
-arg mode = .string, output = .string, sources = .string[], jobsText = .string, forceRebuild = .int, optimize = .int, native = .int, configuredSourceRoots = .string, configuredBinaryRoots = .string, dependencyBinaryRoots = .string, libraryInputs = .string, userLibraries = .string, importRxas = .int, diagnostics = .string, diagnosticLocale = .string, rxpath = .string, dirsep = .string, platformName = .string
+arg mode = .string, output = .string, sources = .string[], jobsText = .string, forceRebuild = .int, optimize = .int, native = .int, configuredSourceRoots = .string, configuredBinaryRoots = .string, dependencyBinaryRoots = .string, libraryInputs = .string, userLibraries = .string, importRxas = .int, diagnostics = .string, diagnosticLocale = .string, rxpath = .string, dirsep = .string, platformName = .string, linkGcProcs = .int, linkPreserveInline = .int
 i = .int
 j = .int
 ignored = .int
@@ -1966,12 +1944,12 @@ end
  * one runtime candidate, including when its grammars arrive through -l. */
 if mode = 'program' then libraryInputs = appendSemicolonValue(libraryInputs,rxpath || 'bin' || dirsep || 'rxfnsl')
 compileKey = projectCompileKey(optimize, sourceRoots, binaryRoots, rxc, rxas, rxpath || 'bin' || dirsep || 'crexx', importRxas, diagnostics, diagnosticLocale)
-projectKey = projectActionKey(mode, outputBase, optimize, resolvedSources, sourceRoots, binaryRoots, dependencyRoots, libraryInputs, rxc, rxas, rxlink, compileKey)
+projectKey = projectActionKey(mode, outputBase, optimize, resolvedSources, sourceRoots, binaryRoots, dependencyRoots, libraryInputs, rxc, rxas, rxlink, compileKey, linkGcProcs, linkPreserveInline)
 finalOutput = outputBase || '.rxbin'
 finalStamp = workRoot || '/product.action.sha256'
 if \forceRebuild & \importRxas & projectActionCurrent(finalOutput, finalStamp, projectKey) then do
   say 'SKIP: project current' finalOutput
-  if mode = 'program' & native then return projectPackageNative(outputBase, workRoot, projectKey, rxpath, dirsep, platformName, userLibraries)
+  if mode = 'program' & native then return projectPackageNative(outputBase, workRoot, projectKey, rxpath, dirsep, platformName, userLibraries, linkGcProcs, linkPreserveInline)
   return 0
 end
 
@@ -1992,14 +1970,14 @@ do i = 1 to resolvedSources[0]
 end
 if requests[0] = 0 & projectActionCurrent(finalOutput, finalStamp, projectKey) then do
   say 'SKIP: project current' finalOutput
-  if mode = 'program' & native then return projectPackageNative(outputBase, workRoot, projectKey, rxpath, dirsep, platformName, userLibraries)
+  if mode = 'program' & native then return projectPackageNative(outputBase, workRoot, projectKey, rxpath, dirsep, platformName, userLibraries, linkGcProcs, linkPreserveInline)
   return 0
 end
 if requests[0] > 0 then say 'WAVE: project compile/assemble jobs=' || requests[0]
 waveRc = projectRunCompileWave(jobs, requests)
 compileKeyAfter = projectCompileKey(optimize, sourceRoots, binaryRoots, rxc, rxas, rxpath || 'bin' || dirsep || 'crexx', importRxas, diagnostics, diagnosticLocale)
 /* Never publish or retain successful member stamps from a moving input wave. */
-if projectKey <> projectActionKey(mode, outputBase, optimize, resolvedSources, sourceRoots, binaryRoots, dependencyRoots, libraryInputs, rxc, rxas, rxlink, compileKeyAfter) then do
+if projectKey <> projectActionKey(mode, outputBase, optimize, resolvedSources, sourceRoots, binaryRoots, dependencyRoots, libraryInputs, rxc, rxas, rxlink, compileKeyAfter, linkGcProcs, linkPreserveInline) then do
   do i = 1 to stems[0]
     ignored = rxfs..delete(memberRoot || '/' || stems[i] || '/action.sha256')
   end
@@ -2032,6 +2010,10 @@ privateOutput = privateBase || '.rxbin'
 if rxfs..isfile(privateOutput) then ignored = rxfs..delete(privateOutput)
 linkArgs = .string[]
 call appendArrayValue linkArgs, rxlink
+if mode == 'program' then do
+  if linkGcProcs then call appendArrayValue linkArgs, '--gc-procs'
+  if linkPreserveInline then call appendArrayValue linkArgs, '-i'
+end
 if optimize then call appendArrayValue linkArgs, '-s'
 call appendArrayValue linkArgs, '-o'
 call appendArrayValue linkArgs, privateBase
@@ -2069,7 +2051,7 @@ end
 if projectWriteStamp(finalStamp, projectKey) <> 0 then return 1
 say 'PUBLISHED:' mode finalOutput
 
-if mode = 'program' & native then return projectPackageNative(outputBase, workRoot, projectKey, rxpath, dirsep, platformName, userLibraries)
+if mode = 'program' & native then return projectPackageNative(outputBase, workRoot, projectKey, rxpath, dirsep, platformName, userLibraries, linkGcProcs, linkPreserveInline)
 return 0
 
 emitStderr: procedure
@@ -2145,8 +2127,9 @@ say '--diagnostic-locale locale -- diagnostic locale such as en_GB or en_US'
 say '--no-localisation  -- use raw diagnostic code/parameter rendering'
 say '--[no-]strip       -- strip debug/fallback data in -native or -forge executables (default: strip)'
 say '--linkmap path     -- write an rxlink map file when using -native'
+say '--[no-]gc-procs    -- prune unreachable procedures in --native and --program (default on)'
 say '--link-keep-source -- alias for --no-strip (keep source/TRACE metadata)'
-say '--link-keep-inline -- keep inline-body metadata in the linked native image'
+say '--link-keep-inline -- keep inline bodies and disable procedure pruning in --native'
 say
 say 'Source files without OPTIONS use rxc file-type defaults: .rexx is Level C'
 say 'and .crexx/.crx are Level G. OPTIONS LEVELL selects grammar generation.'
@@ -2466,6 +2449,40 @@ if fileExists(staticModule) then return staticModule
 staticModule = modulePath || '_static.lib'
 if fileExists(staticModule) then return staticModule
 return ''
+
+/** Build Forge argv and return its output path. A linked project image already
+ * contains the bytecode modules, so that caller only adds static archives. */
+buildForgeArgs: procedure = .string
+arg expose argv = .string[], outputStem = .string, forgeTarget = .string, optimize = .int, stripSource = .int, lean = .int, verbose = .int, userLibs = .string, includeModules = .int, rxpath = .string, dirsep = .string, platformName = .string
+outputPath = .string
+modules = .string[]
+modulePath = .string
+staticModule = .string
+i = .int
+outputPath = outputStem
+if forgeTarget == 'wasm32' then outputPath = outputStem || '.js'
+else if forgeTarget == 'wasi' then outputPath = outputStem || '.wasm'
+else if isWindowsPlatform(platformName) then outputPath = outputStem || '.exe'
+call appendArrayValue argv, rxpath || 'bin' || dirsep || 'rxforge'
+if forgeTarget \== 'native' then call appendArrayValue argv, '--target=' || forgeTarget
+if \optimize then call appendArrayValue argv, '-O0'
+if stripSource then call appendArrayValue argv, '-s'
+if lean then call appendArrayValue argv, '--lean'
+if verbose > 1 then call appendArrayValue argv, '--verbose'
+call appendArrayValue argv, '-o'
+call appendArrayValue argv, outputPath
+call appendArrayValue argv, outputStem || '.rxbin'
+call appendSemicolonValuesToArray modules, userLibs
+do i = 1 to modules[0]
+  modulePath = modules[i]
+  staticModule = findStaticModule(modulePath)
+  if staticModule <> '' then do
+    call appendArrayValue argv, '-p'
+    call appendArrayValue argv, staticModule
+  end
+  else if includeModules then call appendArrayValue argv, modulePath
+end
+return outputPath
 
 appendNativeProviderArgs: procedure = .int
 arg expose current = .string[], requirementsFile = .string, rxpath = .string, dirsep = .string, compilerStyle = .string, platformName = .string, outputStem = .string

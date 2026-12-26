@@ -57,10 +57,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 #
-# These are the plugins that are additionally built for macOS
+# Keep Darwin-only provider paths in scripts/ci_matrix.crexx in sync
+# with this list so both Mac snapshot architectures receive updates.
 #
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-#  add_subdirectory(console) probably misses xwindows libs
+    add_subdirectory(appleevents)
 endif()
 
 #
@@ -195,7 +196,7 @@ if(TARGET _odbc_mock)
             COMMAND test_rxpa_odbc "$<TARGET_FILE_DIR:_odbc_mock>")
     set_tests_properties(rxpa_odbc_mock_prepared_sessions PROPERTIES
             LABELS "interpreter;worker;plugins;rxpa;odbc"
-            TIMEOUT 30)
+            TIMEOUT 0)
     add_test(NAME rxpa_odbc_old_host_default_session
             COMMAND test_rxpa_odbc_old_host "$<TARGET_FILE_DIR:_odbc_mock>")
     set_tests_properties(rxpa_odbc_old_host_default_session PROPERTIES

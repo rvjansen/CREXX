@@ -157,11 +157,22 @@ static int rxvm_localtime(const time_t *time_value, struct tm *result) {
 #ifdef _WIN32
     return localtime_s(result, time_value) == 0 ? 0 : -1;
 #else
+    /* localtime_r need not initialize the zone. In particular, Emscripten
+     * needs tzset before the first MTIME, even if TIME has never run. */
+    tzset();
     return localtime_r(time_value, result) ? 0 : -1;
 #endif
 }
 #define RXVM_TZNAME tzname
 #endif
+
+static int rxvm_gmtime(const time_t *time_value, struct tm *result) {
+#ifdef _WIN32
+    return gmtime_s(result, time_value) == 0 ? 0 : -1;
+#else
+    return gmtime_r(time_value, result) ? 0 : -1;
+#endif
+}
 #endif
 
 typedef char rxvm_execution_slot_must_hold_pointer[
@@ -7882,7 +7893,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     }
 
     if (!procedure) {
-        DEBUG("main() not found\n");
+        /* A library can load successfully without a program entry. Running
+         * it as a program must still report failure to the launcher. */
+        fprintf(stderr, "ERROR: main() not found\n");
+        rc = -1;
         goto interprt_finished;
     }
 
@@ -7930,6 +7944,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                 0, procedure->binarySpace->module->module_number,
                 procedure->start, 0, 0);
         VM_ACTIVATE_FRAME(temp_frame, RXVM_TRANSITION_EXTERNAL_ENTRY);
+        /* Initializers use ext_proc. Nested entries cannot complete a
+         * pending outer command launch. */
+        if (context->worker.execution_depth == 1u) context->command_entry_pending = 0;
         /* Arguments (passed in an array) */
         /* a0 is already set by frame_f() */
         /* a1 is the array  */

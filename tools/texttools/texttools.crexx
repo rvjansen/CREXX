@@ -9,6 +9,7 @@ namespace texttools expose build builddocument copyassets erasefiles getMarkdown
   replaceHyperlink replaceSplice replacecites replaceindices replacemultiindices,
   writeSourceFile copytree applyfontprofile preparetypesetting prepareinstructionchapter
 import rxfnsb
+import _rxsysb
 import bookhighlight
 
 /* Absolute paths keep BIF file IO independent of ADDRESS's logical directory. */
@@ -22,8 +23,6 @@ build: procedure = .int
   argv = .string[]
   chapters = getMarkdownFilenames(source)
   address crexx 'mkdir -p :work'
-  if rc <> 0 then return rc
-  address crexx 'cd :work'
   if rc <> 0 then return rc
   do i = 1 to chapters[0]
     chapter = chapters[i]
@@ -50,7 +49,7 @@ build: procedure = .int
     argv[9] = generated
     argv[10] = '-o'
     argv[11] = texin
-    if run_tool(argv) <> 0 then return 1
+    if run_tool(argv, work) <> 0 then return 1
     linkmap = ''
     if title = 'crexx_language_reference' & chapter = 'rxpp' then linkmap = source || '/rxpp-book-links.tsv'
     if preprocessTEX(texin, work || '/' || chapter || '.tex', linkmap) <> 0 then return 1
@@ -132,7 +131,9 @@ preprocessMD: procedure = .int
       language = strip(substr(line, count+1))
       filename = ''
       if pos('<!--', language) > 0 then do
-        parse var language language '<!--' filename '-->' .
+        head_tmp = ''; tail_tmp = ''
+        call split_once language, '<!--', language, tail_tmp
+        call split_once tail_tmp, '-->', filename, tail_tmp
         language = strip(language)
         filename = strip(filename)
       end
@@ -172,7 +173,9 @@ preprocessMD: procedure = .int
       iterate
     end
     if left(line, 10) = '<!--splice' then do
-      parse var line '<!--splice--' program '-->' .
+      head_tmp = ''; tail_tmp = ''; program = ''
+      call split_once line, '<!--splice--', head_tmp, tail_tmp
+      call split_once tail_tmp, '-->', program, tail_tmp
       /* Keep shell commands literal: Pandoc must not escape >, _, quotes, etc.
        * Raw blocks also prevent adjacent commands merging into one paragraph. */
       result = result || '0a'x || '```{=latex}' || '0a'x ||,
@@ -180,7 +183,9 @@ preprocessMD: procedure = .int
       iterate
     end
     if left(line, 11) = '<!--listasm' then do
-      parse var line '<!--listasm--' program '-->' .
+      head_tmp = ''; tail_tmp = ''; program = ''
+      call split_once line, '<!--listasm--', head_tmp, tail_tmp
+      call split_once tail_tmp, '-->', program, tail_tmp
       line = '%listasm%' || strip(program)
     end
     result = result || line || '0a'x
@@ -351,7 +356,9 @@ preprocessTEX: procedure = .int
       line = changestr('SETSTRINGLENGTH(host,value,data,byte\_length)', line,,
         'SETSTRING\allowbreak{}LENGTH\allowbreak{}(host,\allowbreak{}value,\allowbreak{}data,\allowbreak{}byte\_length)')
     if pos(' & \texttt{chan', line) > 0 then do
-      parse var line tableleft ' & ' tableform ' & ' tableright
+      tableleft = ''; tableform = ''; tableright = ''; tail_tmp = ''
+      call split_once line, ' & ', tableleft, tail_tmp
+      call split_once tail_tmp, ' & ', tableform, tableright
       tableform = changestr(',', tableform, ',\allowbreak{}')
       line = tableleft || ' & ' || tableform || ' & ' || tableright
     end
@@ -446,7 +453,7 @@ replaceindices: procedure = .string
   rest = .string
   ixword = .string
   do until line = ''
-    parse var line start '\%index\%' rest
+    call split_once line, '\%index\%', start, rest
     ixword = word(rest, 1)
     if ixword = '' then do
       outline = outline || start
@@ -464,8 +471,8 @@ replacemultiindices: procedure = .string
   rest = .string
   ixwords = .string
   do until line = ''
-    parse var line start '\%indexm\%' rest
-    parse var rest ixwords '--\textgreater' rest
+    call split_once line, '\%indexm\%', start, rest
+    call split_once rest, '--\textgreater', ixwords, rest
     if ixwords = '' then do
       outline = outline || start
       leave
@@ -482,9 +489,12 @@ replacecites: procedure = .string
   rest = .string
   ixword = .string
   lpos = .int
+  head_tmp = ''; tail_tmp = ''
   do until line = ''
-    parse var line start '\%cite\%' rest '.'
-    parse var rest '{[}' ixword '{]}'
+    call split_once line, '\%cite\%', start, rest
+    call split_once rest, '.', rest, tail_tmp
+    call split_once rest, '{[}', head_tmp, tail_tmp
+    call split_once tail_tmp, '{]}', ixword, tail_tmp
     ixword = strip(translate(ixword, '', '[]{}'))
     if ixword = '' then do
       outline = outline || start
@@ -498,27 +508,25 @@ replacecites: procedure = .string
 
 replaceHyperlink: procedure = .string
   arg line = .string
-  start = .string
-  link = .string
-  text = .string
-  rest = .string
-  parse var line start '\hyperlink{' link '}{' text '}' rest
+  start = ''; link = ''; text = ''; rest = ''; tail_tmp = ''
+  call split_once line, '\hyperlink{', start, tail_tmp
+  call split_once tail_tmp, '}{', link, tail_tmp
+  call split_once tail_tmp, '}', text, rest
   return start || '\hyperlink{' || link || '}{' || text || '} on page \pageref{' || link || '}' || rest
 
 replaceSplice: procedure = .string
   arg line = .string
-  program = .string
-  parse var line . '\%splice\%' program
+  head_tmp = ''; program = ''
+  call split_once line, '\%splice\%', head_tmp, program
   return '\begin{bookterminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \parskip=0pt \parindent=0pt \spliceliteral{stdbuf -o0 ' || program || '} \end{bookterminaloutput}'
 
 includelisting: procedure = .string
   arg line = .string
-  filename = .string
-  language = .string
-  payload = .string
-  listing = .string
-  parse var line . 'includesource=' payload '\%' .
-  parse var payload filename ':' language ':' listing
+  filename = ''; language = ''; payload = ''; listing = ''; head_tmp = ''; tail_tmp = ''
+  call split_once line, 'includesource=', head_tmp, tail_tmp
+  call split_once tail_tmp, '\%', payload, tail_tmp
+  call split_once payload, ':', filename, tail_tmp
+  call split_once tail_tmp, ':', language, listing
   /* Accept the original two-field marker as well as the render snapshot. */
   if listing = '' then listing = filename
   if lower(language) = 'rexx' | lower(language) = 'crexx' then do
@@ -535,8 +543,8 @@ includelisting: procedure = .string
 
 includeasm: procedure = .string
   arg line = .string
-  filename = .string
-  parse var line . '\%listasm\%' filename
+  head_tmp = ''; filename = ''
+  call split_once line, '\%listasm\%', head_tmp, filename
   return '\lstinputlisting[language=rxas,label=' || filename || ',caption=' || filename || ']{\detokenize{' || decode_filename(filename) || '}}'
 
 /* Pandoc escapes punctuation as TeX text; listing paths require literal bytes. */
@@ -901,8 +909,6 @@ builddocument: procedure = .int
     address crexx 'rm :pdf'
     if rc <> 0 then return rc
   end
-  address crexx 'cd :work'
-  if rc <> 0 then return rc
   do i = 1 to 2
     call arraydrop argv
     argv[1] = 'xelatex'
@@ -911,11 +917,11 @@ builddocument: procedure = .int
     argv[4] = '-interaction=nonstopmode'
     argv[5] = '-halt-on-error'
     argv[6] = title || '.tex'
-    if run_tool(argv) <> 0 then return 1
+    if run_tool(argv, work) <> 0 then return 1
     call arraydrop argv
     argv[1] = 'makeindex'
     argv[2] = title
-    if run_tool(argv) <> 0 then return 1
+    if run_tool(argv, work) <> 0 then return 1
     indexlog = work || '/' || title || '.ilg'
     if file_kind(indexlog) <> 'file' then do
       say 'Missing makeindex log:' indexlog
@@ -926,7 +932,7 @@ builddocument: procedure = .int
       return 1
     end
     argv[1] = 'biber'
-    if run_tool(argv) <> 0 then return 1
+    if run_tool(argv, work) <> 0 then return 1
   end
   /* The final index/bibliography outputs and outline writes require at least
      one more TeX pass. Stop only when cross-references and outlines settle. */
@@ -938,7 +944,7 @@ builddocument: procedure = .int
     argv[4] = '-interaction=nonstopmode'
     argv[5] = '-halt-on-error'
     argv[6] = title || '.tex'
-    if run_tool(argv) <> 0 then return 1
+    if run_tool(argv, work) <> 0 then return 1
     texlog = work || '/' || title || '.log'
     if file_kind(texlog) <> 'file' then do
       say 'Missing XeLaTeX log:' texlog
@@ -957,7 +963,7 @@ builddocument: procedure = .int
   argv[2] = '-V'
   argv[3] = '1.7'
   argv[4] = title || '.xdv'
-  if run_tool(argv) <> 0 then return 1
+  if run_tool(argv, work) <> 0 then return 1
   if file_kind(pdf) <> 'file' then do
     say 'No PDF produced:' pdf
     return 1
@@ -965,10 +971,20 @@ builddocument: procedure = .int
   return 0
 
 run_tool: procedure = .int
-  arg argv = .string[]
+  arg argv = .string[], work = .string
+  arguments = .string[]
+  result = .int
+  do i = 2 to argv[0]
+    arguments[i - 1] = argv[i]
+  end
   say 'Tool:' argv[1]
-  address crexx 'run :argv[]'
-  result = rc
+  /* Relative TeX inputs belong to this child, even on a reused VM worker. */
+  do
+    result = _rxsysb..processrun(argv[1], arguments, , , , work)
+  on signal channel_error as problem
+    say 'Cannot launch' argv[1] 'in' work problem.message()
+    return 1
+  end
   if result <> 0 then say 'Tool failed:' argv[1] 'return code' result
   return result
 
@@ -985,17 +1001,31 @@ file_kind: procedure = .string
   kind = .string
   address crexx 'stat :path' output info error errors
   if rc <> 0 then return ''
-  parse var info[1] . ' type=' kind ' size=' .
+  head_tmp = ''; tail_tmp = ''
+  call split_once info[1], ' type=', head_tmp, tail_tmp
+  call split_once tail_tmp, ' size=', kind, tail_tmp
   return kind
 
 modified: procedure = .int
   arg path = .string
   info = .string[]
-  stamp = .string
+  head_tmp = ''; stamp = ''
   address crexx 'stat :path' output info
   if rc <> 0 then return -1
-  parse var info[1] . ' mtime=' stamp
+  call split_once info[1], ' mtime=', head_tmp, stamp
   return stamp as .int
+
+split_once: procedure = .void
+  arg text = .string, delim = .string, expose head = .string, expose tail = .string
+  at = pos(delim, text)
+  if at = 0 then do
+    head = text
+    tail = ''
+    return
+  end
+  head = left(text, at - 1)
+  tail = substr(text, at + length(delim))
+  return
 
 close_footnote: procedure = .string
   arg outline = .string

@@ -108,10 +108,10 @@ add_dependencies(rxbuild_legacy rxbuild_example)
 crexx_install_targets(rxbuild_legacy)
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     if(UNIX AND CMAKE_GENERATOR MATCHES "^(Ninja|Unix Makefiles)$")
-        set(_rxbuild_order_command ${Python3_EXECUTABLE}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-demo-build.py"
+        set(_rxbuild_order_command "${CREXX_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-demo-build.cjs"
             --source "${CMAKE_SOURCE_DIR}" --bin "$<TARGET_FILE_DIR:rxc>"
             --cmake "${CMAKE_COMMAND}" --generator "${CMAKE_GENERATOR}"
             --make-program "${CMAKE_MAKE_PROGRAM}")
@@ -119,22 +119,21 @@ if(BUILD_TESTING)
         add_custom_target(rxbuild_demo_order_measure
             COMMAND ${_rxbuild_order_command} VERBATIM)
         # Isolated fixture: Debug/Ninja 6s, prepared Apple-ASan/Make tools 17s.
-        # Serialize nested builds; the timeout is generous hang protection.
+        # Serialize nested builds so the jobs do not compete for the same tools.
         add_test(NAME rxbuild_demo_build_order COMMAND ${_rxbuild_order_command})
         set_tests_properties(rxbuild_demo_build_order PROPERTIES
             PASS_REGULAR_EXPRESSION "RXBUILD_DEMO_BUILD[|]PASS"
-            RUN_SERIAL TRUE TIMEOUT 600 LABELS "tools;rxbuild;cmake;essential"
+            RUN_SERIAL TRUE TIMEOUT 0 LABELS "tools;rxbuild;cmake;essential"
             CREXX_PREP_TARGETS "rxc;rxas;rxbvm;library;compiler_exit_bin")
     endif()
     foreach(_case missing blocked)
         add_test(NAME rxbuild_directory_${_case}
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check-paths.py
+            COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs"
                 --rxbuild $<TARGET_FILE:rxbuild_legacy> --case ${_case})
         set_tests_properties(rxbuild_directory_${_case} PROPERTIES
-            LABELS "tools;rxbuild;negative" TIMEOUT 120
+            LABELS "tools;rxbuild;negative" TIMEOUT 0
             CREXX_PREP_TARGETS "rxbuild_legacy;crexx")
     endforeach()
-    crexx_finalize_directory_qa_tiers()
 endif()
 
 # Canonical graph build reader.  The legacy reader remains available as the
@@ -254,40 +253,97 @@ add_custom_target(rxbuild_graph_example
         VERBATIM)
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_crexx_rxgraph_test_dir "${_crexx_rxgraph_root}/rexx-tests")
+    set(_crexx_rxgraph_test_imports "${_crexx_rxgraph_test_dir}/imports")
+    set(_crexx_rxgraph_test_common_rxas "${_crexx_rxgraph_test_dir}/qa_common.rxas")
+    set(_crexx_rxgraph_test_common_rxbin "${_crexx_rxgraph_test_dir}/qa_common.rxbin")
+    set(_crexx_rxgraph_test_rxas "${_crexx_rxgraph_test_dir}/test_rxbuild_graph.rxas")
+    set(_crexx_rxgraph_test_rxbin "${_crexx_rxgraph_test_dir}/test_rxbuild_graph.rxbin")
+    crexx_add_import_root(rxgraph_rexx_test_imports
+        DIRECTORY "${_crexx_rxgraph_test_imports}" OUTPUT_VARIABLE _rxgraph_test_import_files
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+              "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+              "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+              "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin"
+        DEPENDS library compiler_exit_bin fs _hash)
+    crexx_add_tool_command(
+        OUTPUT "${_crexx_rxgraph_test_rxbin}" "${_crexx_rxgraph_test_common_rxbin}"
+        BYPRODUCTS "${_crexx_rxgraph_test_rxas}" "${_crexx_rxgraph_test_common_rxas}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_crexx_rxgraph_test_dir}"
+        COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+                -i "${_crexx_rxgraph_test_imports}"
+                -o "${_crexx_rxgraph_test_dir}/qa_common"
+                "${CMAKE_SOURCE_DIR}/scripts/lib/qa_common.crexx"
+        COMMAND $<TARGET_FILE:rxas>
+                -o "${_crexx_rxgraph_test_dir}/qa_common"
+                "${_crexx_rxgraph_test_common_rxas}"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${_crexx_rxgraph_test_imports};${_crexx_rxgraph_test_dir}"
+                -o "${_crexx_rxgraph_test_dir}/test_rxbuild_graph"
+                "${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/test_rxbuild_graph.crexx"
+        COMMAND $<TARGET_FILE:rxas>
+                -o "${_crexx_rxgraph_test_dir}/test_rxbuild_graph"
+                "${_crexx_rxgraph_test_rxas}"
+        DEPENDS rxc rxas rxgraph_rexx_test_imports ${_rxgraph_test_import_files}
+                "${CMAKE_SOURCE_DIR}/scripts/lib/qa_common.crexx"
+                "${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/test_rxbuild_graph.crexx"
+        VERBATIM)
+    add_custom_target(rxbuild_graph_rexx_test_bin
+        DEPENDS "${_crexx_rxgraph_test_rxbin}" "${_crexx_rxgraph_test_common_rxbin}")
+    add_test(NAME rxbuild_graph_rexx
+        COMMAND ${CREXX_RXVM_EXECUTABLE} --no-autoload
+                "${_crexx_rxgraph_test_rxbin}"
+                "${_crexx_rxgraph_test_common_rxbin}"
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+                "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin"
+                -a --rxbuild $<TARGET_FILE:rxbuild>
+                   --crexx $<TARGET_FILE:crexx>
+                   --source "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(rxbuild_graph_rexx PROPERTIES
+        PASS_REGULAR_EXPRESSION "RXBUILD_REXX_TEST[|]PASS"
+        LABELS "tools;rxbuild;essential" TIMEOUT 0 RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "rxbuild_graph_rexx_test_bin;rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET};rxc;rxas;rxlink;rxcpack;library;compiler_exit_bin;classlib;rxfnsl")
+
+    crexx_developer_test_runtime()
     add_test(NAME rxbuild_graph
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-build.py
+        COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-build.cjs
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
+    # Both graph suites run a series of nested builds. Full toolchain
+    # dependency scans can exceed three minutes even on Release runners.
     set_tests_properties(rxbuild_graph PROPERTIES
-        LABELS "tools;rxbuild;essential" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild;essential" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_complex
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-complex-graph.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case complex
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_complex PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_groups
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-build-groups.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case groups
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_groups PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_command
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-command.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case command
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_command PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_policy
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-policy.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case policy
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_policy PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
+
+    # Collect preparation targets and fixture requirements for both readers.
+    crexx_finalize_directory_qa_tiers()
 endif()

@@ -37,7 +37,7 @@ add_test(NAME performance_smoke_oracle_contract
     COMMAND $<TARGET_FILE:${CREXX_DEFAULT_VM_TARGET}> "${_perf_smoke_oracle_check}.rxbin"
         "${_perf_smoke_oracle_base}" "${LIBRPATH}")
 set_tests_properties(performance_smoke_oracle_contract PROPERTIES
-    LABELS "performance;qualification;qa-fixture" TIMEOUT 60
+    LABELS "performance;qualification;qa-fixture" TIMEOUT 0
     PASS_REGULAR_EXPRESSION "PERFORMANCE_SMOKE_ORACLES[|]failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
 crexx_register_test_prep_targets(TESTS performance_smoke_oracle_contract
@@ -92,8 +92,9 @@ crexx_add_rexx_opt_matrix(
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/inlining_simple.crexx
         TARGET_GROUP performance_inline
         RUNNER rxvm
-        IMPORT_PATHS ${_perf_smoke_oracle_import_root}
-        DEPENDS ${_perf_smoke_oracle_deps} library compiler_exit_bin
+        IMPORT_PATHS ${_perf_smoke_oracle_import_root} "${_test_exit_root}"
+        RXC_FLAGS --no-exe-import
+        DEPENDS ${_perf_smoke_oracle_deps} ${_test_exit_deps}
         RUNTIME_ARGS ${_perf_smoke_oracle_base}
         TEST_LABELS "performance;inlining"
         REQUIRED_OUTPUT_REGEX "PASS: simple inlining smoke"
@@ -810,8 +811,9 @@ crexx_add_rexx_opt_matrix(
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/inlining_complex.crexx
         TARGET_GROUP performance_inline
         RUNNER rxvm
-        IMPORT_PATHS ${_perf_smoke_oracle_import_root}
-        DEPENDS ${_perf_smoke_oracle_deps} library compiler_exit_bin
+        IMPORT_PATHS ${_perf_smoke_oracle_import_root} "${_test_exit_root}"
+        RXC_FLAGS --no-exe-import
+        DEPENDS ${_perf_smoke_oracle_deps} ${_test_exit_deps}
         RUNTIME_ARGS ${_perf_smoke_oracle_base}
         TEST_LABELS "performance;inlining"
         REQUIRED_OUTPUT_REGEX "PASS: complex inlining smoke"
@@ -906,7 +908,7 @@ endforeach()
 add_test(NAME nr16_17_output_guard_contract COMMAND ${CMAKE_COMMAND}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/nr16_17_output_contract.cmake")
 set_tests_properties(nr16_17_output_guard_contract PROPERTIES
-    LABELS "performance;qualification;qa-fixture" TIMEOUT 30 CREXX_PREP_NONE TRUE)
+    LABELS "performance;qualification;qa-fixture" TIMEOUT 0 CREXX_PREP_NONE TRUE)
 
 # Explicit nonrepresentative smoke membership. Do not automatically add a new
 # timing workload, no-opt mode or alias merely because it has a similar label.

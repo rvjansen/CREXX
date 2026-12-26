@@ -229,11 +229,11 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
                 fprintf(stderr, "ERROR: failed sealing forged executable program generation\n");
                 rxfremod(&context);
                 clear_rxvmplugin_factories();
-                return -1;
+                return 2;
             }
         }
 #endif
-        rc = rxvm_run(&context, argc - i, argv + i);
+        rc = rxvm_run_command(&context, argc - i, argv + i);
         rxfremod(&context);
         clear_rxvmplugin_factories();
         return rc;
@@ -265,7 +265,7 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
             fprintf(stderr, "ERROR: failed sealing forged executable program generation\n");
             rxfremod(&context);
             clear_rxvmplugin_factories();
-            return -1;
+            return 2;
         }
     }
 #endif
@@ -274,10 +274,10 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
         fprintf(stderr, "ERROR: failed initializing linked RXPA static providers\n");
         rxfremod(&context);
         clear_rxvmplugin_factories();
-        return -1;
+        return 2;
     }
 
-    rc = rxvm_run(&context, argc - i, argv + i);
+    rc = rxvm_run_command(&context, argc - i, argv + i);
 
     rxfremod(&context);
     clear_rxvmplugin_factories();

@@ -54,19 +54,68 @@ Start with the ordinary Ninja Debug build of this checkout on macOS or Linux.
 Enable testing, both VM cores and the LLVM backend, with `ENABLE_LLAMA=OFF`.
 The ordinary build supplies the bootstrap tools and selected bytecode inputs.
 It may use a validated `CREXX_BOOTSTRAP_DIR` or build the host from source.
+Use the same Node.js toolchain as hosted QA. Set `CREXX_NATIVE_QA=ON`
+before configuring and retain it for the runner. This checks each selected
+CTest command before execution and rejects missing commands or a Python
+interpreter. A positive CTest deadline in the non-measurement inventory also
+fails qualification. The shell runner calls `tools/sanitizer-fixtures.cjs` for the
+donor and native audit, and `tools/sanitizer-policy.cjs` for the prerequisite
+plan, test inventory and JUnit results.
 
 ```sh
+export CREXX_NATIVE_QA=ON
 tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
 ```
 
 By default the command builds `qa-rxvm-inputs`, including the initializer lineage
 fixture, seals the donor and creates two fresh instrumented trees.
-With verified packages, `--vm-fixtures <restored-fixtures>` instead stages
-the matching images in a private donor. It leaves the ordinary Debug tree
-free of imported Release images. For this option preserve the restore job's
-`CREXX_QA_PROFILE` and exact `CREXX_QA_DSL_REVISION` for key validation.
-Add `--require-vm-packages` for an explicit
-reuse check that must fail before any ordinary build on a miss.
+For hosted VM qualification, use the verified Stage 1 artifact from the
+same source revision. Configure an ordinary Ninja Debug tree with LLVM
+and `-DCREXX_PORTABLE_BUNDLE="$bundle"` and build `qa-vm-host`. It
+provides the VM, native filesystem and hash providers, their native
+contract writer and two launchers
+for handwritten assembler tests. The runner checks the 30 selected inputs
+against the digest admitted by CMake before sealing the private donor.
+The profiling panel uses the bootstrap's PARSE cursor. The runtime panel
+also takes the linked signal, retirement, reentrancy, initialization and
+program generation fixtures from the same bundle.
+
+```sh
+export CREXX_PORTABLE_ROOT="$bundle" CREXX_PORTABLE_RUNTIME="$ordinary"
+export CREXX_PORTABLE_MANIFEST="$(cat "$ordinary/CMakeFiles/portable-manifest.sha256")"
+tools/asan-run.sh --phase rxvm --build-dir "$ordinary" \
+  --vm-suite "$bundle/vm/suite" --vm-suite-digest "$(jq -r .digest "$bundle/vm/receipt.json")" \
+  --build-jobs 4 --test-jobs 4
+```
+
+The VM-only proof rejects ordinary compiler products and verifies the
+manifest identity. Inspect both native audits and panel counts. The runner
+checks the receiver's catalogue and providers and requires native execution
+evidence for JIT and Forge before it removes the instrumented trees.
+
+The native inventory covers cREXX products. On macOS, configuring the Apple
+Events provider also creates CMake's Objective-C compiler identification
+program. The inventory recognizes that probe by its CMake directory,
+generated source and output name. Other executables and providers in
+that directory still need instrumentation.
+
+For a targeted native change, dispatch **Sanitizer QA** with
+`qualification=owner-only`. Supply comma-separated repository paths in
+`changed_files`, or use the diff from develop, falling back to the prior
+commit on develop itself. Inspect the planned owners and selected tests
+before interpreting results. The `owners` profile prepares the chosen tests
+and their fixture dependencies and checks those same cases at completion.
+VM and provider selections also run the VM pair. Pure Rexx or documentation
+changes alone need no instrumented compiler build. A focused result leaves
+the daily and release obligations in force.
+
+For a new native change, `owner-only` can prepare missing ordinary fixtures
+from source and export a local suite if the signed suite is absent. It never
+publishes those inputs. A bad receipt or incompatible restored fixture fails
+the check. For a published revision, set `source_run` to the matching
+successful develop push to use its parser revision. Only the strict
+`vm-only` run proves reuse without ordinary preparation.
+
 The RXVM run directory
 holds both trees and their logs. It defaults to a sibling of the ordinary build
 (`cmake-build-debug-asan-logs/` above). Keep any explicit `--log-root` outside
@@ -292,47 +341,18 @@ all CTests. Both build steps are important because many tests consume generated
 `.rxbin` artifacts directly. A CTest-only run against a partially prepared tree
 can fail with missing module files and should not be treated as a code failure.
 
-CTest schedules the large `binary_global_import_types`,
-`crexx_project_build_contract`, and `crexx_process_runtime` end-to-end matrices
-with `RUN_SERIAL`. Each test launches substantial nested compiler, assembler,
-linker, or VM work; allowing these aggregates to compete with the broad pool can
-exhaust their outer or inner deadlines without a product or sanitizer failure.
-Keep them enabled in the full gate. The expanded binary-import and project-build
-matrices have 900-second outer limits to cover instrumented hosted execution.
-An explicit CTest timeout with no sanitizer diagnostic is a harness result until
-the unchanged test is checked under its declared isolated scheduling; it is not
-a sanitizer-clean result and must not be waived.
+Use the [ordinary QA scheduling policy](../QA.md#waiting-for-correct-results)
+for instrumented runs as well. Keep nested compiler, assembler, linker and VM
+work isolated where it competes for CPU or memory. An interrupted test gives
+no sanitizer-clean result. Inspect the diagnostic and rerun the affected
+case with its original assertions and inputs.
 
-For the attached SQLite and CRI-17 providers and both GLOBALV runtime
-tests, an instrumented link of the class library runs inside CTest.
-The linked variants reserve four scheduling slots and allow up to 20 minutes
-for that link. Only a successful link emits `crexx-linked-runtime-start`.
-CTest then starts the original 60-second program deadline. Ordinary builds
-and unlinked tests retain their original 60-second total limit.
-
-The 16 `ts_llstructuredflow_*` backend/optimizer/VM cells also use `RUN_SERIAL`
-and a 900-second hang backstop. Their cyclic-analysis and resource-bound matrix
-is CPU intensive despite executing prelinked bytecode without nested builds.
-Eight competing Linux ASan cells exhausted the former 300-second limit;
-isolated unchanged LL1 controls pass in Debug and Apple ASan. Keep all cells
-and their semantic/resource assertions enabled. Measurements and the repair
-disposition are recorded as SAN-QA-019 in the sanitizer worklist.
-
-The four `ts_unicode_normalization_*` cells likewise use `RUN_SERIAL`, retaining
-their 1200-second hang backstop and complete Unicode corpus. The unchanged Linux
-threaded cases pass isolated Debug in 24-25 seconds and ASan/LSan in 262-266
-seconds, after timing out at 1200 seconds in the eight-slot pool. This is a
-scheduling repair, not a reduced normalization scope; SAN-QA-020 records the
-focused and approved Linux original-producer qualification.
-
-The four `levell_services_*` cells use `RUN_SERIAL` and a 900-second functional
-hang guard. Their complete callable-generation/service/atomic-publication
-contract passes unchanged Linux isolation in 7 seconds ordinary Debug and
-118 seconds ASan/LSan, after one threaded cell exhausted the former pooled
-300-second limit. Keep all requests, independent expected results and the
-per-mode/VM output paths. SAN-QA-021 records the diagnosis and the explicitly
-approved bounded Linux qualification continuation; its focused receipt cannot
-publish a single-run broad-pass marker.
+Retain serial execution for the large instrumented import, project and
+process matrices. The linked SQLite, CRI-17 and GLOBALV cases reserve four
+slots for their instrumented links. The structured-flow, Unicode normalization
+and Level L service groups retain their serial scheduling and complete inputs.
+See SAN-QA-019 through SAN-QA-021 in the [worklist](../SANITIZER-WORKLIST.md)
+for the original scheduling diagnoses.
 
 For a stepwise full leak-clean loop after the tree is already built:
 
@@ -435,6 +455,8 @@ Each tool stops at its own output: instrumented `rxc`/`rxc-c` emit RXAS,
 their expected-error oracles and cannot mask a sanitizer diagnostic. The focused
 SAN-008 compiler regression covers source/RXAS/RXBIN/shared-image imports, both
 compiler modes and excess final subscripts one/zero without running a consumer.
+It compiles each consumer against its selected grid provider in isolation.
+The executable directory and installed libraries are outside that fixture.
 VM/provider tests use prepared bytecode and instrumented native executors; no
 compiler/assembler stage is added simply to qualify VM memory. Native parser/
 metadata unit tests keep their own component boundaries.
@@ -467,45 +489,27 @@ Legacy explicit broad profile names retain their original complete scope.
 Actual SAN findings retain their focused repair and agreed platform closure
 gates under the bounded component-memory closure policy above; a finding does
 not automatically commission a full sweep.
-The daily job has a 240-minute hang backstop for a cold source build and all
-three panels. Explicit broad jobs retain 360 minutes.
+The daily and full jobs use the hosted runner limit.
 Default manual dispatch from `master` also qualifies current `develop`, because this
 narrow rollout leaves master's released product sources unchanged. Explicit
 `source_ref`, branch-selected manual runs and version-tag source identity remain
 unchanged; focused historical diagnostics should provide their owning source ref.
 
-Linux x64 and macOS arm64 daily jobs try the attested GitHub Packages
-`bootstrap`, `toolchain-g0`, `libraries` and `fixtures` layers. The first two
-compose an ordinary host. CMake checks its ABI, RXBIN format, opcode catalogue
-and file inventory. The provider input prefix must include `library.rxbin`
-and `rxcexits.rxbin` identical to the host, plus `classlib.rxbin` and
-`rxfnsg.rxbin`. The fixture package covers the VM callback and worker images,
-initializer lineage and sustained values and provider cases. Its source key,
-image hashes and linked library hashes must match. Only the declared RXAS
-and RXBIN files cross into the private donor. Native providers, engines and
-the remaining native tools under test still build under ASan.
-
-Daily component builds also restore the verified `dependencies` package for
-Lemon, its template and re2c. Both Debug trees use these generators. The
-VM-only job requests only the four runtime inputs and skips scanner generation.
-Daily checks use ordinary source producers for missing or incompatible inputs.
-A change to an accepted product or seal during qualification fails the run.
-The result records the package digests, selected host and provider hashes,
-fixture source and the number of instrumented objects and products checked.
-Package reuse does not qualify source bootstrapping. Full and tag jobs retain
-the original producers.
-
-To prove reuse after publishing the four layers, dispatch the workflow on
-`develop` with a matching checkout and parser revision available.
+Linux x64 and macOS ARM64 use the portable artifact from the selected
+Build CREXX push. Stage 1 must have finished successfully. Other platform
+jobs can still be running. Each platform builds fresh instrumented engines
+and native providers with ccache. Linux enables leak detection. Apple
+uses ASan with platform leak detection unavailable. Daily also runs the
+component panel. Full qualification retains its source producers.
 
 ```sh
-gh workflow run sanitizers.yml --ref develop -f qualification=vm-only -f daily_platform=both
+gh workflow run sanitizers.yml --ref develop -f qualification=vm-only \
+  -f daily_platform=both -f source_ref="$sha" -f source_run="$push_id"
 ```
 
-This manual check requires all four hits. Both fresh VM configurations must
-pass with no ordinary build and no cached result. The workflow uploads
-per-platform `vm-only` evidence separately. It neither runs the additional
-native component panel nor certifies daily or full assurance.
+Check both platform receipts against the selected revision. VM-only
+requires a fresh run of each panel and leaves the daily component and
+full assurance gates open.
 
 To reproduce the three panels locally, configure two fresh single-config
 Ninja Debug trees with the same source, parser checkout, LLVM, compiler,
@@ -517,8 +521,9 @@ with that prefix. To reuse verified provider imports, also supply the same
 and then the native components.
 
 ```sh
+export CREXX_NATIVE_QA=ON
 tools/asan-run.sh --phase rxvm --build-dir <ordinary-tree> --build-jobs 4 --test-jobs 8
-python3 tools/sanitizer-fixtures.py prepare --build-dir <ordinary-tree> --profile components --build-jobs 4 --build-leaks on
+node tools/sanitizer-fixtures.cjs prepare --build-dir <ordinary-tree> --profile components --build-jobs 4 --build-leaks on
 tools/asan-run.sh --build-dir <native-tree> --profile components --phase full --build-jobs 4 --test-jobs 8 --build-leaks on --leaks on
 ```
 
@@ -576,8 +581,7 @@ failure/recovery (1,000) scenarios. The two Level L request counterparts (ten
 requests per batch) remain ordinary/explicit-full checks outside `daily`.
 Internal logical ownership/capacity and provider/handle counters must plateau at
 comparable boundaries; final teardown checks ownership zero. The 2 MiB bound is
-only the empty central depot reserve, not total heap or RSS. Serial 1,800-second
-limits are hang backstops.
+only the empty central depot reserve, not total heap or RSS. These cases run serially.
 
 Workflow dispatch `daily` runs both platform jobs. The optional
 `daily_platform` selector defaults to `both`. Use `linux` or `macos` only for

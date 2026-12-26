@@ -13,10 +13,10 @@ if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
 crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/llirexecute.rxbin"
-  COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import -i "${_imports}"
+  COMMAND $<TARGET_FILE:rxc-b> ${_flags} -x --no-exe-import -i "${_imports}"
     -o llirexecute "${CMAKE_CURRENT_SOURCE_DIR}/llirexecute.crexx"
   COMMAND $<TARGET_FILE:rxas> ${_flags} llirexecute
-  DEPENDS rxc rxas rxfnsl_execute_imports ${_import_files}
+  DEPENDS rxc-b rxas rxfnsl_execute_imports ${_import_files}
     "${CMAKE_CURRENT_SOURCE_DIR}/llirexecute.crexx"
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 set(_control "${CMAKE_CURRENT_BINARY_DIR}/execute.ctl")
@@ -40,4 +40,6 @@ add_custom_command(OUTPUT "${_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl_execute ALL DEPENDS "${_publish_image}")
+add_custom_target(rxfnsl_execute_members DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/llirexecute.rxbin")
+add_dependencies(rxfnsl_execute_members rxfnsl_execute)
 crexx_install_bytecode(rxfnsl_execute "${_publish_image}")

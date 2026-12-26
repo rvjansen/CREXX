@@ -28,6 +28,7 @@ crexx_add_import_root(${_stage_prefix}rxfnsl_imports
   FILES "${_stage_bin}/library.rxbin"
   DEPENDS ${_stage_prefix}library
   COMMENT "Staging deterministic Level L imports ...")
+set(_core_import_targets ${_stage_prefix}rxfnsl_imports)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../unicode/Properties.cmake")
 
@@ -66,6 +67,7 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
   if(_basename STREQUAL "lllextransport")
     crexx_add_fixture_command(
       OUTPUT "${_binfile}"
+      BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/lllextransport.rxas"
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/lllextransport.rxas"
         "${CMAKE_CURRENT_BINARY_DIR}/lllextransport.rxas"
@@ -107,12 +109,14 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
     FILES "${_stage_bin}/library.rxbin" ${_module_deps}
     DEPENDS ${_stage_prefix}library ${_module_dep_targets}
     COMMENT "Staging deterministic Level L imports for ${_basename} ...")
+  list(APPEND _core_import_targets ${_stage_prefix}rxfnsl_${_basename}_imports)
   crexx_add_fixture_command(
     OUTPUT "${_binfile}"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/${_basename}.rxas"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_source_root}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${_module_source}" "${_source_root}/${_basename}.crexx"
-    COMMAND $<TARGET_FILE:rxc>
+    COMMAND $<TARGET_FILE:rxc-b>
             ${_ll_flags} -x
             --no-exe-import
             -i "${_module_import_root}"
@@ -123,13 +127,20 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
       "${_module_source}"
       ${_stage_prefix}rxfnsl_${_basename}_imports
       ${_module_import_files}
-      rxc
+      rxc-b
       rxas
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     COMMENT "cREXX compile and assemble ${_basename} ..."
     VERBATIM
   )
 endforeach()
+
+# A restored member needs no compiler invocation. The closure check still
+# inspects the real import roots, including the separate base projection.
+if(NOT CREXX_BOOTSTRAP_PRODUCERS)
+  add_custom_target(rxfnsl_core_imports)
+  add_dependencies(rxfnsl_core_imports ${_core_import_targets})
+endif()
 
 set(_rxfnsl_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_rxfnsl_link_image "${_rxfnsl_link_root}/rxfnsl.rxbin")

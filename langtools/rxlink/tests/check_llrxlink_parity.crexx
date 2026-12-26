@@ -36,6 +36,7 @@ main: procedure = .int
     call check_providers tools, work
     call check_splice tools, work
     call check_counted_splice tools, work
+    call check_counted_link_unwind_splice tools, work
     call check_table_splices tools, work
     call check_returns tools, work
     call check_recipes tools, work
@@ -564,7 +565,7 @@ match_table_label_at: procedure = .int
   return 0
 
 register_jtable_declaration: procedure = .void
-  arg code = .string, tables = .str_map
+  arg code = .string, expose tables = .str_map
   raw = .binary; n = .int; i = .int; plen = .int; hend = .int; hex_id = .string
   raw = code as .binary
   n = <blen>(raw)
@@ -855,7 +856,7 @@ strip_aka_comments: procedure = .string
   return out as .string
 
 collect_task_seals: procedure = .void
-  arg lines = .string[], seals = .str_map
+  arg lines = .string[], expose seals = .str_map
   i = .int; line = .string; hex_blob = .string
   call seals.clear()
   do i = 1 to lines[0]
@@ -1342,6 +1343,106 @@ check_counted_splice: procedure = .void
     call assert_true((pos('imult ', text) > 0 & pos('iadd ', text) > 0) = (mode == 'on'), 'counted inline arithmetic in ' || mode)
     call assert_true(has_counted_window(mod1), 'missing contiguous counted call window in ' || mode)
     call execute_vms tools, result, ('50' || nl), work
+  end
+  return
+
+/* Section 4b: Counted CALL window LINK alias restoration across local sigcatch unwind. */
+check_counted_link_unwind_splice: procedure = .void
+  arg tools = .toolset, work = .string
+  producer = .llrxi1capsule..service()
+  argv = .string[]; ignored = .string; nl = .string
+  prov_rxas = .string; call_rxas = .string
+  pkg_lines = .string[]; pkg_text = .string
+  mode_idx = .int; mode = .string; result = .string
+  all_lines = .string[]; mod1 = .string[]; i = .int; line = .string
+  has_safe_call = .int; has_fail_call = .int
+
+  nl = '0a'x
+  prov_rxas = '.globals=0' || nl || ,
+    'fail_touch() .locals=2 .expose=unwindprov.fail_touch' || nl || ,
+    '    .meta "unwindprov.fail_touch"="b" ".int" fail_touch() "expose box=.string[*],flag=.int"' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    ieq r1,a2,0' || nl || ,
+    '    brt ok,r1' || nl || ,
+    '    signal "CLASSIC_SYNTAX","boom"' || nl || ,
+    'ok:' || nl || ,
+    '    load r0,99' || nl || ,
+    '    ret r0' || nl || ,
+    'safe_bonus() .locals=1 .expose=unwindprov.safe_bonus' || nl || ,
+    '    .meta "unwindprov.safe_bonus"="b" ".int" safe_bonus() "expose box=.string[*]"' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    load r0,39' || nl || ,
+    '    ret r0' || nl
+
+  call_rxas = '.globals=0' || nl || ,
+    'main() .locals=9' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    setattrs r1,3' || nl || ,
+    '    sigcatch caught,r2,"CLASSIC_SYNTAX"' || nl || ,
+    '    load r4,1' || nl || ,
+    '    link r5,r1' || nl || ,
+    '    call r3,safe_bonus(),r4' || nl || ,
+    '    unlink r5' || nl || ,
+    '    load r4,2' || nl || ,
+    '    link r5,r1' || nl || ,
+    '    load r6,1' || nl || ,
+    '    call r7,fail_touch(),r4' || nl || ,
+    '    unlink r5' || nl || ,
+    '    ret 1' || nl || ,
+    'caught:' || nl || ,
+    '    null r5' || nl || ,
+    '    getattrs r8,r1' || nl || ,
+    '    iadd r8,r8,r3' || nl || ,
+    '    itos r8' || nl || ,
+    '    say r8' || nl || ,
+    '    ret 0' || nl || ,
+    'fail_touch() .expose=unwindprov.fail_touch' || nl || ,
+    'safe_bonus() .expose=unwindprov.safe_bonus' || nl
+
+  call write_text work || '/unwind_prov.rxas', prov_rxas
+  call write_text work || '/unwind_caller.rxas', call_rxas
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_prov'; call arrayappend argv, 'unwind_prov.rxas'
+  ignored = run_cmd(argv, work)
+  call seal_rxbin_file producer, work || '/unwind_prov.rxbin', work || '/unwind_prov_sealed.rxbin', 2
+
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-I'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_pkg'; call arrayappend argv, 'unwind_prov_sealed'
+  ignored = run_cmd(argv, work)
+
+  pkg_lines = assembly_lines(tools, 'unwind_pkg', work)
+  pkg_text = join_lines(pkg_lines)
+  call assert_true(pos('.meta "unwindprov.fail_touch"=".inline" 0x52584931', pkg_text) > 0, 'unwind_pkg missing RXI1 seal for fail_touch')
+  call assert_true(pos('.meta "unwindprov.safe_bonus"=".inline" 0x52584931', pkg_text) > 0, 'unwind_pkg missing RXI1 seal for safe_bonus')
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_caller'; call arrayappend argv, 'unwind_caller.rxas'
+  ignored = run_cmd(argv, work)
+
+  do mode_idx = 1 to 2
+    call arraydrop argv
+    call arrayappend argv, tools.candidate()
+    if mode_idx = 1 then do
+      mode = 'off'
+      call arrayappend argv, '--no-inline'
+    end
+    else mode = 'on'
+    result = 'unwind-' || mode
+    call arrayappend argv, '-o'; call arrayappend argv, result; call arrayappend argv, 'unwind_caller'; call arrayappend argv, 'unwind_pkg'
+    ignored = run_cmd(argv, work)
+
+    all_lines = assembly_lines(tools, result, work)
+    mod1 = first_module_lines(all_lines)
+    has_safe_call = 0; has_fail_call = 0
+    do i = 1 to mod1[0]
+      line = mod1[i]
+      if left(line, 5) == 'call ' & pos(',safe_bonus(),', line) > 0 then has_safe_call = 1
+      if left(line, 5) == 'call ' & pos(',fail_touch(),', line) > 0 then has_fail_call = 1
+    end
+    call assert_true(has_fail_call, 'signaling counted CALL with LINK window must be retained in ' || mode)
+    call assert_true(has_safe_call = (mode == 'off'), 'non-signaling counted CALL control eligibility in ' || mode)
+    call execute_vms tools, result, ('42' || nl), work
   end
   return
 
@@ -1874,6 +1975,120 @@ compile_gc_module: procedure = .void
   ignored = run_cmd(argv, gc_dir)
   return
 
+/* The two images differ only in main's edge to the provider user. A dead
+   provider declaration must not protect the otherwise unreferenced export. */
+check_gc_invoke: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  live = .int; stem = .string; edge = .string; nl = .string; source = .string
+  argv = .string[]; ignored = .string; lines = .string[]; disasm = .string
+  nl = '0a'x
+  do live = 0 to 1
+    stem = 'gc_invoke' || live
+    edge = ''
+    if live then edge = '    call r0,helper()'
+    source = '.globals=0' || nl || ,
+      'newscalar() .expose=rxinvoke.integer' || nl || ,
+      '    .meta "rxinvoke.integer"="b" ".rxinvoke..scalar" newscalar() "value=.int"' || nl || ,
+      '    .meta "rxinvoke.integer"=".provider" "rxinvoke"' || nl || ,
+      'main() .locals=2' || nl || ,
+      edge || nl || ,
+      '    load r1,"READY"' || nl || ,
+      '    say r1' || nl || ,
+      '    ret 0' || nl || ,
+      'helper() .locals=3' || nl || ,
+      '    load r2,42' || nl || ,
+      '    setflags r2,768' || nl || ,
+      '    call1 r0,newscalar(),r2' || nl || ,
+      '    ret 0' || nl || ,
+      'hidden() .locals=1 .expose=witness.hidden' || nl || ,
+      '    .meta "witness.hidden"="b" ".int" hidden() ""' || nl || ,
+      '    ret 73' || nl
+    call write_text gc_dir || '/' || stem || '.rxas', source
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, stem
+    ignored = run_cmd(argv, gc_dir)
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'
+    call arrayappend argv, '-o'; call arrayappend argv, stem || '_linked'; call arrayappend argv, stem
+    ignored = run_cmd(argv, gc_dir)
+    lines = assembly_lines(tools, stem || '_linked', gc_dir)
+    disasm = join_lines(lines)
+    call assert_true((pos('witness.hidden',disasm) > 0) = live, stem || ' incorrect dynamic export retention')
+    call assert_true((pos('rxinvoke.integer',disasm) > 0) = live, stem || ' incorrect provider retention')
+    call execute_vms tools, stem || '_linked', 'READY' || nl, gc_dir
+  end
+  return
+
+/* A selector shared across modules must retain each caller's native
+   candidates. Project and native links must agree on the exact provider
+   set, including optionality and provenance, and drop unreachable imports. */
+check_gc_native_factory: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  stem = .string; linked = .string; nl = .string; tab = .string
+  argv = .string[]; ignored = .string; pass = .int; expected = .string; projected = .string
+  stems = .string[]; i = .int
+  call arrayappend stems, 'link-gc-factory-main'
+  call arrayappend stems, 'link-gc-factory-helper'
+  call arrayappend stems, 'link-gc-factory-other'
+  do i = 1 to stems[0]
+    stem = stems[i]
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'
+    call arrayappend argv, '-o'; call arrayappend argv, stem
+    call arrayappend argv, tools.source() || '/langtools/rxlink/tests/' || stem || '.rxas'
+    ignored = run_cmd(argv, gc_dir)
+  end
+
+  nl = '0a'x; tab = '09'x
+  expected = 'CREXX-RXPA-REQUIREMENTS 1' || nl || ,
+    'required' || tab || 'amber' || tab || 'alpha.amber.§factory.from' || tab || '.alpha..amber' || tab || 'id=.int' || tab || stems[1] || nl || ,
+    'optional' || tab || 'blue' || tab || 'beta.blue.§factory.from' || tab || '.beta..blue' || tab || 'id=.int' || tab || stems[2] || nl || ,
+    'required' || tab || 'sample_native' || tab || 'sample.ticket_impl.§factory' || tab || '.sample..ticket_impl' || tab || tab || stems[3] || nl
+  do pass = 1 to 2
+    linked = 'gc_native_factory' || pass
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'; call arrayappend argv, '-s'
+    call arrayappend argv, '-p'; call arrayappend argv, linked || '.prov'
+    call arrayappend argv, '-o'; call arrayappend argv, linked
+    do i = 1 to stems[0]
+      call arrayappend argv, stems[i]
+    end
+    ignored = run_cmd(argv, gc_dir)
+    projected = read_text(gc_dir || '/' || linked || '.prov')
+    call assert_true(projected == expected, linked || ' incorrect native factory requirements: ' || projected)
+    call arraydrop stems
+    call arrayappend stems, linked
+  end
+  return
+
+check_gc_factory_callback: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  argv = .string[]; ignored = .string; lines = .string[]; disasm = .string
+  bound = .int; stem = .string; linked = .string
+  /* First link the caller alone for LOADMODULE, then supply the native
+     factory in a separate module. The callback duty is the same. */
+  do bound = 0 to 1
+    if bound then stem = 'external'
+    else stem = 'callback'
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'
+    call arrayappend argv, '-o'; call arrayappend argv, 'gc_' || stem
+    call arrayappend argv, tools.source() || '/langtools/rxlink/tests/link-gc-factory-' || stem || '.rxas'
+    ignored = run_cmd(argv, gc_dir)
+    linked = 'gc_' || stem || '_linked'
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'; call arrayappend argv, '-s'
+    call arrayappend argv, '-o'; call arrayappend argv, linked; call arrayappend argv, 'gc_callback'
+    if bound then call arrayappend argv, 'gc_external'
+    ignored = run_cmd(argv, gc_dir)
+    lines = assembly_lines(tools, linked, gc_dir)
+    disasm = join_lines(lines)
+    call assert_true((pos('.expose=sample.external.§factory', disasm) > 0) = bound, linked || ' wrong native binding')
+    call assert_true(pos('.expose=sample.options.has_text', disasm) > 0, linked || ' lost its object callback')
+    call assert_true(pos('sample.other.has_text', disasm) = 0, linked || ' retained an unrelated callback')
+  end
+  return
+
 check_gc_procs: procedure = .void
   arg tools = .toolset, work = .string
   producer = .llrxi1capsule..service()
@@ -1890,6 +2105,9 @@ check_gc_procs: procedure = .void
   nl = '0a'x
   gc_dir = work || '/gc_procs'
   call assert_true(rxfs..mkdir(gc_dir) = 0, 'mkdir gc_procs')
+  call check_gc_invoke tools, gc_dir
+  call check_gc_native_factory tools, gc_dir
+  call check_gc_factory_callback tools, gc_dir
   lib_bytes = readbinary(work || '/bin/library.rxbin')
   call assert_true(writebinary(gc_dir || '/library.rxbin', lib_bytes) = <blen>(lib_bytes), 'copy library.rxbin for gc_procs')
 

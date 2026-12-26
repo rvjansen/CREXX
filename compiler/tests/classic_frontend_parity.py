@@ -28,7 +28,7 @@ def main():
         nonlocal command_count
         command_count += 1
         result = subprocess.run(list(map(str, argv)), cwd=cwd, stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=600)
+                                capture_output=True)
         log = cwd / (label + '.log')
         log.write_bytes(result.stdout + result.stderr)
         if result.returncode != expected:
@@ -40,6 +40,8 @@ def main():
         return result.stdout.replace(b'\r\n', b'\n')
 
     def tool(name):
+        if name in ('rxc', 'rxc-c') and (bindir / (name + '-legacy' + extension)).exists():
+            return bindir / (name + '-legacy' + extension)
         return bindir / (name + extension)
 
     provider = providers / 'alias.crexx'

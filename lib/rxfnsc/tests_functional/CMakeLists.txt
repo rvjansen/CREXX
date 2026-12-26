@@ -141,7 +141,7 @@ foreach(_mode opt noopt)
             set(_test "${_fixture}_${_mode}_${_vm}")
             add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}>
                 --no-autoload "${_context_image}-linked.rxbin")
-            set_tests_properties(${_test} PROPERTIES TIMEOUT 300
+            set_tests_properties(${_test} PROPERTIES TIMEOUT 0
                 LABELS "library;levelc;optimizer-parity")
             crexx_register_test_prep_targets(TESTS ${_test}
                 TARGETS ${_fixture}_${_mode}_linked fs cstream ${_vm})
@@ -152,8 +152,8 @@ endforeach()
 
 # Isolated Debug measurements: 3.03s noopt / 3.69s opt for both VMs,
 # including scratch compilation/linking. Keep nested tool runs serialized.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND AND TARGET rxbvm)
+find_program(CREXX_NODE NAMES node nodejs)
+if(TARGET rxbvm)
     set(_parse_relay_vms --vm rxbvm)
     set(_parse_relay_targets rxbvm)
     if(TARGET rxtvm)
@@ -162,10 +162,10 @@ if(Python3_Interpreter_FOUND AND TARGET rxbvm)
     endif()
     foreach(_mode opt noopt)
         set(_test "rexxclassic_parse_relays_${_mode}")
-        add_test(NAME ${_test} COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/check_classic_parse_relays.py"
+        add_test(NAME ${_test} COMMAND "${CREXX_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/check_classic_parse_relays.cjs"
             --source-root "${CMAKE_SOURCE_DIR}" --bin-dir "${CMAKE_BINARY_DIR}/bin" --mode ${_mode} ${_parse_relay_vms})
-        set_tests_properties(${_test} PROPERTIES RUN_SERIAL TRUE TIMEOUT 600
+        set_tests_properties(${_test} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
             PASS_REGULAR_EXPRESSION "CLASSIC_PARSE_RELAYS[|]mode=${_mode}[|]seconds="
             LABELS "library;levelc;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_test}

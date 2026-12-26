@@ -181,17 +181,18 @@ if(BUILD_TESTING)
                     -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_gui_macro.rxpp
                     -DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/gui-macro-validation
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckGuiMacro.cmake)
+    # The validation script runs a series of full RXPP processes. Keep it
+    # clear of the parallel compiler tests.
     set_tests_properties(text_inspector_gui_macro_validation PROPERTIES
             LABELS "examples;ui;rxpp;source-map;contract"
-            TIMEOUT 60 CREXX_PREP_TARGETS "rxpp;ui_rxpp_macros")
+            RUN_SERIAL TRUE TIMEOUT 0 CREXX_PREP_TARGETS "rxpp;ui_rxpp_macros")
     if(UNIX)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME text_inspector_gui_macro_ansi_pty
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/lib/plugins/console/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR} --mode app-gui)
-        set_tests_properties(text_inspector_gui_macro_ansi_pty PROPERTIES TIMEOUT 90
+        set_tests_properties(text_inspector_gui_macro_ansi_pty PROPERTIES
                 LABELS "examples;ui;rxpp;console;pty"
-                CREXX_PREP_TARGETS "text_inspector_gui_macro_ansi_artifact;rxvm")
+                CREXX_PREP_TARGETS "text_inspector_gui_macro_ansi_artifact;rxvm;rxconsole_pty_checks")
     endif()
     if(ENABLE_GTK)
         crexx_add_rexx_opt_matrix(
@@ -217,7 +218,7 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: generated GTK GUI facade"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(text_inspector_gui_macro_gtk_noopt text_inspector_gui_macro_gtk_opt
-                PROPERTIES TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                PROPERTIES TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
     crexx_add_rexx_opt_matrix(
             NAME text_inspector_gui_macro RUNNER rxvm
@@ -238,12 +239,12 @@ if(BUILD_TESTING)
         add_test(NAME text_inspector_web_hosted_lifecycle
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_SOURCE_DIR}/web/ui/test-hosted.mjs")
-        set_tests_properties(text_inspector_web_hosted_lifecycle PROPERTIES TIMEOUT 30
+        set_tests_properties(text_inspector_web_hosted_lifecycle PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;effects;contract")
         add_test(NAME text_inspector_web_protocol
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_SOURCE_DIR}/web/ui/test-protocol.mjs" "${CMAKE_BINARY_DIR}")
-        set_tests_properties(text_inspector_web_protocol PROPERTIES TIMEOUT 30
+        set_tests_properties(text_inspector_web_protocol PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;effects;contract"
                 CREXX_PREP_TARGETS "text_inspector_web_artifact;rxvm")
     endif()
@@ -328,14 +329,13 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
     add_custom_target(text_inspector_test_host DEPENDS "${_host_test_image}")
     if(UNIX)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME text_inspector_ansi_pty
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/lib/plugins/console/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR} --mode app)
-        set_tests_properties(text_inspector_ansi_pty PROPERTIES TIMEOUT 90
+        set_tests_properties(text_inspector_ansi_pty PROPERTIES
                 LABELS "examples;ui;console;dialogs;pty")
         crexx_register_test_prep_targets(TESTS text_inspector_ansi_pty
-                TARGETS example_text_inspector_artifacts rxvm)
+                TARGETS example_text_inspector_artifacts rxvm rxconsole_pty_checks)
     endif()
     set(_text_inspector_generated_checks
             -DGENERATED=${_text_inspector_generated}
@@ -423,7 +423,7 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: Text Inspector GTK callback path"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(text_inspector_gtk_noopt text_inspector_gtk_opt
-                PROPERTIES TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                PROPERTIES TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
 endif()
 

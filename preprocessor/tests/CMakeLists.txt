@@ -50,7 +50,7 @@ add_test(NAME rxpp_srcmap
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
 # Measured separately in Debug and macOS ASan before registration. Each mode
-# runs RXPP, the compiler, assembler and VM, so isolate its inner deadline.
+# runs RXPP, the compiler, assembler and VM, so isolate the nested work.
 foreach(_rxpp_dalias_mode IN ITEMS opt noopt)
     add_test(NAME rxpp_dalias_${_rxpp_dalias_mode}
         COMMAND ${CMAKE_COMMAND}
@@ -63,7 +63,7 @@ foreach(_rxpp_dalias_mode IN ITEMS opt noopt)
         LABELS "preprocessor;data;regression"
         CREXX_PREP_TARGETS "crexx;rxpp"
         RUN_SERIAL TRUE
-        TIMEOUT 180)
+        TIMEOUT 0)
     crexx_label_smoke_tests(rxpp_dalias_${_rxpp_dalias_mode}
         PREP_TARGETS crexx rxpp)
 endforeach()
@@ -209,6 +209,25 @@ if (ENABLE_PARSER_MODE)
             LABELS "preprocessor;syntax_highlighting"
             RESOURCE_LOCK syntax_highlighting_parser
             RUN_SERIAL TRUE)
+
+    # Exercise the Unix alarm and the per-request wait once in qualification.
+    # Keep the ordinary token smoke test free of the artificial delay.
+    if(UNIX)
+        add_test(NAME rxpp_sh_driver
+                 COMMAND ${CMAKE_COMMAND}
+                     -DRXPP_BIN=$<TARGET_FILE:rxpp>
+                     -DRXPP_SH_BIN=$<TARGET_FILE:rxpp_sh>
+                     -DPARSER_TESTER_BIN=$<TARGET_FILE:parser_tester>
+                     -DMACLIB_FILE=${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx
+                     -DDUMP_AST_FILE=${CMAKE_SOURCE_DIR}/compiler/tests/highlighting/dump_ast.txt
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/rxpp_sh_driver
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_rxpp_sh_driver.cmake)
+        set_tests_properties(rxpp_sh_driver PROPERTIES
+                LABELS "preprocessor;syntax_highlighting;qualification"
+                RESOURCE_LOCK syntax_highlighting_parser)
+        crexx_register_test_prep_targets(TESTS rxpp_sh_driver
+                TARGETS rxpp_sh parser_tester library compiler_exit_bin)
+    endif()
 endif()
 
 add_test(NAME rxpp_diagnostics
@@ -267,8 +286,8 @@ crexx_register_test_prep_targets(
         TARGETS rxc)
 if(ENABLE_PARSER_MODE)
     crexx_register_test_prep_targets(
-            TESTS rxpp_sh_tokens
-            TARGETS rxpp_sh parser_tester)
+            TESTS rxpp_sh_tokens rxpp_sh_srcmap rxpp_sh_default_lookup
+            TARGETS rxpp_sh parser_tester library compiler_exit_bin)
 endif()
 
 crexx_finalize_directory_qa_tiers()

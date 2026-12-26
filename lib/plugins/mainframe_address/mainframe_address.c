@@ -130,6 +130,10 @@ METHODPROCEDURE(execute_environment) {
     crexx_command_execute(e->driver,e->name,text,n,&io,&result);
     free(text);
     if(output.failed) return;
+    /* execute receives a value argument. Drain the endpoint that received
+     * the records before this copy of the request goes out of scope. */
+    if ((requested & CREXX_COMMAND_CAPTURE_OUTPUT) &&
+        CALLMETHOD(output.endpoint,"rxsig1|finish|.void|",0,NULL,scratch)) return;
     SETINT(GETATTR(RETURN,RXVML_ADDRESS_RESPONSE_RC),result.rc);
     SETSTRING(GETATTR(RETURN,RXVML_ADDRESS_RESPONSE_CONDITION_NAME),
         result.condition==CREXX_COMMAND_ERROR ? "ERROR":result.condition==CREXX_COMMAND_FAILURE ? "FAILURE":"");
@@ -151,7 +155,7 @@ ADDFACTORYPROC(make_environment,"rxmainframe.environment",".rxmainframe..environ
 ADDMATCHPROC(match_environment,"rxmainframe.environment","env_name=.string");
 ADDMETHODPROC(environment_name,"rxmainframe.environment","environment_name",".string","");
 ADDMETHODPROC(environment_id,"rxmainframe.environment","environment_id",".string","");
-ADDMETHODPROC(execute_environment,"rxmainframe.environment","execute","._rxsysb..addressresponse","request=.addressrequest");
+ADDMETHODPROC(execute_environment,"rxmainframe.environment","execute","._rxsysb..addressresponse","request=._rxsysb..addressrequest");
 ENDLOADFUNCS
 #if defined(CREXX_VM_SINGLE_THREADED)
 void crexx_mainframe_address_init(void) {

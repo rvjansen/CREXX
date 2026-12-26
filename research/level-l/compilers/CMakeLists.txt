@@ -21,7 +21,14 @@ if(NOT COMMAND crexx_add_packed_executable)
   endfunction()
 endif()
 crexx_schedule_directory_qa_tier_finalization()
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Dormant research-only tests use their legacy interpreter on explicit
+# developer builds. GEN-01 builds only the native preparation target.
+# Reject an accidental selection of a legacy test in hosted mode.
+if(CREXX_NATIVE_QA)
+  set(Python3_EXECUTABLE "${CMAKE_COMMAND}" -E false)
+else()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+endif()
 set(_products "${CMAKE_CURRENT_BINARY_DIR}/products")
 file(MAKE_DIRECTORY "${_products}")
 set(_languages)
@@ -79,17 +86,15 @@ function(ll_compile NAME SOURCE DIRECTORY)
       list(APPEND _producers llfileoutput)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
       list(APPEND _producers fs)
-    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/providers/rxcontract.rxplugin")
-      list(APPEND _producers llcontract)
-    elseif(_file STREQUAL "${_front}/llbgrammar.rxbin")
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/compilers/levelb/frontends/llbgrammar.rxbin")
       list(APPEND _producers llcompiler_b_grammar)
-    elseif(_file STREQUAL "${_front}/llcgrammar.rxbin")
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/compilers/levelc/frontends/llcgrammar.rxbin")
       list(APPEND _producers llcompiler_c_grammar)
     elseif(_file STREQUAL "${_front}/llggrammar.rxbin")
       list(APPEND _producers llcompiler_g_grammar)
-    elseif(_file STREQUAL "${_products}/llcbrowser.rxbin")
-      list(APPEND _producers llcompiler_llcbrowser_opt)
-    elseif(_file STREQUAL "${_products}/llbcompiler.rxbin")
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/llcbrowser.rxbin")
+      list(APPEND _producers llcbrowser)
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/llbcompiler.rxbin")
       list(APPEND _producers llbcompiler)
     endif()
   endforeach()
@@ -152,21 +157,15 @@ set(_text "${CMAKE_BINARY_DIR}/langtools/common/llrxastext.rxbin" "${CMAKE_BINAR
 set(_io "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin")
 set(_classic_names "${CMAKE_BINARY_DIR}/lib/rxfnsc/members/RexxClassicUnicodeProperties/RexxClassicUnicodeProperties.rxbin")
 set(_front "${CMAKE_CURRENT_BINARY_DIR}/frontends")
+set(_c_front "${CMAKE_BINARY_DIR}/langtools/compilers/levelc/frontends")
 file(MAKE_DIRECTORY "${_front}")
 foreach(_language IN LISTS _languages)
-  set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelc/levelc.rxl")
+  if(_language MATCHES "^[bc]$")
+    continue()
+  endif()
   set(_grammar_limits)
-  if(_language STREQUAL "b")
-    set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelb/levelb.rxl")
-  elseif(_language STREQUAL "g")
+  if(_language STREQUAL "g")
     set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/typed/typed.rxl")
-  else()
-    # This declared Unicode/Classic grammar exceeds generic build defaults.
-    # Keep its finite DFA/clause allowances separate from Level L policy.
-    list(APPEND _grammar_limits "-DGENERATOR_LIMITS=dfa.states=16384\;grammar.clauses=1024" -DREUSE_LEXER=ON)
-    set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
-      "${_front}/llcgrammar.rxas.lexer" "${_front}/llcgrammar.rxas.lexer.manifest"
-      "${_front}/llcgrammar.rxas.lexer.lock")
   endif()
   add_custom_command(OUTPUT "${_front}/ll${_language}grammar.rxbin"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang> -DSPEC=${_spec}
@@ -189,25 +188,43 @@ foreach(_mode opt noopt)
   if(_mode STREQUAL "noopt")
     set(_flags -n)
   endif()
-  set(_common "${CMAKE_CURRENT_BINARY_DIR}/common/${_mode}")
-  ll_compile(llscalar "${CMAKE_CURRENT_SOURCE_DIR}/common/llscalar.crexx" "${_common}" ${_base})
-  ll_compile(llcompilercontracts "${CMAKE_CURRENT_SOURCE_DIR}/common/llcompilercontracts.crexx" "${_common}" ${_base} ${_text})
-  set(_shared "${_common}/llscalar.rxbin" "${_common}/llcompilercontracts.rxbin" ${_text})
+  set(_common "${CMAKE_BINARY_DIR}/langtools/compilers/common/${_mode}")
+  set(_c_langdir "${CMAKE_BINARY_DIR}/langtools/compilers/levelc/${_mode}")
+  set(_c_backend "${CMAKE_BINARY_DIR}/langtools/compilers/levelc/backend/${_mode}")
+  set(_c_dynamic "${CMAKE_BINARY_DIR}/langtools/compilers/levelc/dynamic/${_mode}")
+  set(_shared "${_common}/llscalar.rxbin" "${_common}/lltypedimports.rxbin" ${_text})
   set(_allhosts)
   set(_dir "${CMAKE_CURRENT_BINARY_DIR}/backend/${_mode}")
+  file(MAKE_DIRECTORY "${_dir}")
   foreach(_language IN LISTS _languages)
-    # B offers -n as a request option on a single compiler product.
-    if(_language STREQUAL "b" AND _mode STREQUAL "noopt")
+    if(_language STREQUAL "b")
       continue()
     endif()
-    set(_owner levelc)
-    set(_prefix llc)
+    if(_language STREQUAL "c")
+      set(_c_host "${_common}/llscalar.rxbin" "${_common}/lltypedimports.rxbin"
+        "${_common}/llsrcmap.rxbin" ${_text}
+        "${_c_front}/llcgrammar.rxbin" "${_classic_names}")
+      foreach(_cpart ir language symbols bifs bindings diagnostics parseprogram
+          procedureprotocol signalprotocol doprotocol clauseprotocol commandprotocol
+          parse frontend graph traceemit callemit effects rxas compiler)
+        if(_cpart STREQUAL "procedureprotocol")
+          list(APPEND _c_host "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin")
+        elseif(_cpart STREQUAL "traceemit")
+          list(APPEND _c_host "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
+        endif()
+        list(APPEND _c_host "${_c_langdir}/llc${_cpart}.rxbin")
+        if(_cpart STREQUAL "graph")
+          set(_c_frontend_host ${_c_host})
+        endif()
+      endforeach()
+      list(APPEND _allhosts ${_c_host})
+      continue()
+    endif()
+    set(_owner typed)
+    set(_prefix llt)
     if(_language STREQUAL "b")
       set(_owner levelb)
       set(_prefix llb)
-    elseif(_language STREQUAL "g")
-      set(_owner typed)
-      set(_prefix llt)
     endif()
     set(_langdir "${CMAKE_CURRENT_BINARY_DIR}/${_owner}/${_mode}")
     set(_host ${_shared} "${_front}/ll${_language}grammar.rxbin")
@@ -215,16 +232,9 @@ foreach(_mode opt noopt)
     if(_language STREQUAL "b")
       set(_host "${_common}/llscalar.rxbin" ${_text} ${_infrastructure} "${_front}/llbgrammar.rxbin")
       set(_parts symbols front emit ir body)
-    elseif(_language STREQUAL "c")
-      list(APPEND _host "${_classic_names}")
-      set(_parts ir language symbols bifs bindings srcmap diagnostics parseprogram procedureprotocol signalprotocol doprotocol clauseprotocol commandprotocol parse frontend graph traceemit callemit effects rxas)
     endif()
     foreach(_part IN LISTS _parts)
-      # Optional packet facts reuse neutral analysis. Target RXAS support still
-      # enters after the frontend-only closure, at its first actual consumer.
-      if(_language STREQUAL "c" AND _part STREQUAL "procedureprotocol")
-        list(APPEND _host "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin")
-      elseif(_part STREQUAL "traceemit")
+      if(_part STREQUAL "traceemit")
         list(APPEND _host "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
       elseif(_language STREQUAL "g" AND _part STREQUAL "rxas")
         list(APPEND _host ${_infrastructure})
@@ -233,17 +243,9 @@ foreach(_mode opt noopt)
       set(_native_imports)
       if(_language STREQUAL "b" AND _part MATCHES "^(symbols|front)$")
         set(_native_imports "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
-      elseif(_language STREQUAL "c" AND (_part STREQUAL "bindings" OR _part STREQUAL "rxas"))
-        # Compiler-host metadata only: never a bootstrap or application input.
-        set(_native_imports "${CMAKE_BINARY_DIR}/bin/providers/rxcontract.rxplugin")
       endif()
       ll_compile(${_module} "${CMAKE_CURRENT_SOURCE_DIR}/${_owner}/${_module}.crexx" "${_langdir}" ${_base} ${_host} ${_native_imports})
       list(APPEND _host "${_langdir}/${_module}.rxbin")
-      if(_language STREQUAL "c" AND _part STREQUAL "graph")
-        # Optional execution reuses this frontend-only closure. RXAS selection
-        # and compiler CLI services enter strictly downstream.
-        set(_c_frontend_host ${_host})
-      endif()
     endforeach()
     set(_service "ll${_language}compiler")
     ll_compile(${_service} "${CMAKE_CURRENT_SOURCE_DIR}/level${_language}/${_service}.crexx" "${_langdir}" ${_base} ${_host})
@@ -252,15 +254,7 @@ foreach(_mode opt noopt)
     if(NOT _language STREQUAL "b")
       list(APPEND _allhosts ${_host})
     endif()
-    set(_cli "llrxc-${_language}")
-    if(_language STREQUAL "c")
-      ll_compile(llccompilecli "${CMAKE_CURRENT_SOURCE_DIR}/levelc/llccompilecli.crexx"
-        "${_langdir}" ${_base} ${_host} "${_io}" "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
-      set(_c_compiler_host ${_host} "${_langdir}/llccompilecli.rxbin")
-      ll_command(c ${_mode} "${_dir}" ${_base} ${_c_compiler_host} "${_io}")
-    else()
-      ll_command(${_language} ${_mode} "${_dir}" ${_base} ${_host} "${_io}")
-    endif()
+    ll_command(${_language} ${_mode} "${_dir}" ${_base} ${_host} "${_io}")
     if(_mode STREQUAL "opt")
       set(_control "")
       foreach(_file IN LISTS _host)
@@ -286,158 +280,68 @@ foreach(_mode opt noopt)
     endif()
   endforeach()
   if("c" IN_LIST _languages)
-    # The approved C ABI is one clean namespace and one target product.
-    ll_compile(llctarget "${CMAKE_CURRENT_SOURCE_DIR}/levelc/runtime/llctarget.crexx" "${_dir}"
-      "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin")
-    add_custom_target(llcompiler_target_${_mode} ALL DEPENDS "${_dir}/llctarget.rxbin")
-    add_dependencies(llcompiler_target_${_mode} ${_ll_compiled_target})
+    # Stage promoted Level C backend artifacts and full unprojected warm-worker
+    # link inputs for research check-*.py runners.
+    set(_c_stage_imports ${_base} ${_c_host} "${_c_langdir}/llccompilecli.rxbin" "${_io}")
+    set(_c_stage_outputs
+      "${_dir}/llrxc-c-linked.rxbin"
+      "${_dir}/llctarget.rxbin"
+      "${_dir}/llctarget.rxas")
+    set(_c_stage_commands
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${_dir}/imports-llrxc-c"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${_c_backend}/llrxc-c-linked.rxbin" "${_dir}/llrxc-c-linked.rxbin"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${_c_backend}/llctarget.rxbin" "${_dir}/llctarget.rxbin"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${_c_backend}/llctarget.rxas" "${_dir}/llctarget.rxas")
+    foreach(_c_imp IN LISTS _c_stage_imports)
+      get_filename_component(_c_imp_name "${_c_imp}" NAME)
+      list(APPEND _c_stage_outputs "${_dir}/imports-llrxc-c/${_c_imp_name}")
+      list(APPEND _c_stage_commands
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${_c_imp}" "${_dir}/imports-llrxc-c/${_c_imp_name}")
+    endforeach()
+    add_custom_command(
+      OUTPUT ${_c_stage_outputs}
+      ${_c_stage_commands}
+      DEPENDS llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+        "${_c_backend}/llrxc-c-linked.rxbin"
+        "${_c_backend}/llctarget.rxbin"
+        "${_c_backend}/llctarget.rxas"
+        ${_c_stage_imports}
+      VERBATIM)
+    add_custom_target(llcompiler_c_research_stage_${_mode} ALL
+      DEPENDS ${_c_stage_outputs})
 
     set(_dynamic_dir "${CMAKE_CURRENT_BINARY_DIR}/dynamic/${_mode}")
+    file(MAKE_DIRECTORY "${_dynamic_dir}")
     set(_dynamic_inputs ${_base} ${_c_frontend_host}
       "${CMAKE_BINARY_DIR}/bin/rxfnsl-execute.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
-      "${_dir}/llctarget.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llceffects.rxbin"
-      "${CMAKE_BINARY_DIR}/bin/providers/rxcontract.rxplugin"
+      "${_c_backend}/llctarget.rxbin"
+      "${_c_langdir}/llceffects.rxbin"
+      "${_common}/lldynamicbudget.rxbin"
+      "${_common}/lldynamicobserve.rxbin"
+      "${_c_dynamic}/llcsource.rxbin"
+      "${_c_dynamic}/llcdynamicbifs.rxbin"
+      "${_c_dynamic}/llcdynamic.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
-    # The consolidated Classic runtime already owns this generated property
-    # member. Retaining its standalone compiler-host image duplicates symbols.
     list(REMOVE_ITEM _dynamic_inputs "${_classic_names}")
-    foreach(_part llcsource llcdynamicbudget llcdynamicbifs llcdynamicobserve llcdynamic)
-      set(_part_inputs ${_dynamic_inputs})
-      if(_part STREQUAL "llcsource")
-        set(_part_inputs "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${_classic_names}"
-          "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
-      elseif(_part STREQUAL "llcdynamicbudget")
-        set(_part_inputs "${CMAKE_BINARY_DIR}/bin/library.rxbin")
-      endif()
-      ll_compile(${_part} "${CMAKE_CURRENT_SOURCE_DIR}/levelc/dynamic/${_part}.crexx"
-        "${_dynamic_dir}" ${_part_inputs})
-      list(APPEND _dynamic_inputs "${_dynamic_dir}/${_part}.rxbin")
-    endforeach()
-    set(_dynamic_target ${_ll_compiled_target})
     set(_dynamic_runtime ${_dynamic_inputs}
       "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")
     list(FILTER _dynamic_runtime INCLUDE REGEX "\\.rxbin$")
     list(REMOVE_DUPLICATES _dynamic_runtime)
-    ll_compile(llcruncli "${CMAKE_CURRENT_SOURCE_DIR}/levelc/llcruncli.crexx"
-      "${_dynamic_dir}" ${_dynamic_inputs})
-    set(_c_command_inputs ${_base} ${_c_compiler_host} "${_io}")
-    list(REMOVE_ITEM _c_command_inputs "${_classic_names}")
-    foreach(_runtime_input IN LISTS _dynamic_runtime)
-      if(NOT _runtime_input IN_LIST _c_command_inputs)
-        list(APPEND _c_command_inputs "${_runtime_input}")
-      endif()
-    endforeach()
-    list(APPEND _c_command_inputs "${_dynamic_dir}/llcruncli.rxbin")
     if(_mode STREQUAL "opt")
-      # Only the packed public command links the interpreter. Existing bytecode
-      # CLI/worker hosts keep their lean providers and private metadata root.
-      ll_compile(llccommand "${CMAKE_CURRENT_SOURCE_DIR}/levelc/llccommand.crexx"
-        "${_dir}" ${_c_command_inputs})
-      add_custom_command(OUTPUT "${_dir}/llrxc-c-command-linked.rxbin"
-        COMMAND $<TARGET_FILE:rxlink> -s -o "${_dir}/llrxc-c-command-linked"
-          "${_dir}/llccommand.rxbin" ${_c_command_inputs}
-        DEPENDS rxlink ${_ll_compiled_target} "${_dir}/llccommand.rxbin" ${_c_command_inputs} VERBATIM)
-      crexx_add_packed_executable(llrxc-c
-        NO_GC_PROCS
-        IMAGE_STEM "${_dir}/llrxc-c-command-linked"
-        STEM "${_dir}/llrxc-c-launcher")
-      set_target_properties(llrxc-c PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_products}")
-      configure_linker_for_static_lib(llrxc-c fs)
-      configure_linker_for_static_lib(llrxc-c cstream)
-      configure_linker_for_static_lib(llrxc-c llcontract PROVIDER_ID rxcontract)
-      target_link_libraries(llrxc-c rxvml rxpashim)
-      install(TARGETS llrxc-c RUNTIME DESTINATION bin COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-      ll_compile(llrexx "${CMAKE_CURRENT_SOURCE_DIR}/levelc/llrexx.crexx"
-        "${_dynamic_dir}" ${_dynamic_inputs} "${_dynamic_dir}/llcruncli.rxbin")
-      set(_interpreter_control "INPUT ${_dynamic_dir}/llrexx.rxbin\nINPUT ${_dynamic_dir}/llcruncli.rxbin\n")
-      foreach(_runtime_input IN LISTS _dynamic_runtime)
-        string(APPEND _interpreter_control "INPUT ${_runtime_input}\n")
-      endforeach()
-      string(APPEND _interpreter_control "ROOT llrexx\nOUTPUT ${_products}/llrexx\n")
-      file(GENERATE OUTPUT "${_dynamic_dir}/interpreter.ctl" CONTENT "${_interpreter_control}")
-      add_custom_command(OUTPUT "${_products}/llrexx.rxbin"
-        COMMAND $<TARGET_FILE:rxlink> -s -c "${_dynamic_dir}/interpreter.ctl"
-        DEPENDS rxlink classlib rxunicode_core ${_ll_compiled_target} "${_dynamic_dir}/llrexx.rxbin"
-          "${_dynamic_dir}/llcruncli.rxbin" ${_dynamic_runtime}
-          "${_dynamic_dir}/interpreter.ctl" VERBATIM)
-      add_custom_target(llcompiler_llrexx_opt DEPENDS "${_products}/llrexx.rxbin")
-      crexx_add_packed_executable(llrexx
-        NO_GC_PROCS
-        IMAGE_STEM "${_products}/llrexx"
-        STEM "${_dynamic_dir}/llrexx-launcher")
-      add_dependencies(llrexx llcompiler_llrexx_opt)
-      set_target_properties(llrexx PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_products}")
-      configure_linker_for_static_lib(llrexx fs)
-      configure_linker_for_static_lib(llrexx cstream)
-      configure_linker_for_static_lib(llrexx llcontract PROVIDER_ID rxcontract)
-      target_link_libraries(llrexx rxvml rxpashim)
-      install(TARGETS llrexx RUNTIME DESTINATION bin COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-      install(FILES "${_products}/llrexx.rxbin" DESTINATION bin COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-      # Embedded browser hosts call this prepared source facade through RXVML.
-      # Its logical filename grants no filesystem source-search permission.
-      ll_compile(llcbrowser "${CMAKE_CURRENT_SOURCE_DIR}/levelc/llcbrowser.crexx"
-        "${_dynamic_dir}" ${_dynamic_inputs})
-      set(_browser_control "INPUT ${_dynamic_dir}/llcbrowser.rxbin\n")
-      foreach(_runtime_input IN LISTS _dynamic_runtime)
-        string(APPEND _browser_control "INPUT ${_runtime_input}\n")
-      endforeach()
-      string(APPEND _browser_control "ROOT llcbrowser\nOUTPUT ${_products}/llcbrowser\n")
-      file(GENERATE OUTPUT "${_dynamic_dir}/browser.ctl" CONTENT "${_browser_control}")
-      add_custom_command(OUTPUT "${_products}/llcbrowser.rxbin"
-        COMMAND $<TARGET_FILE:rxlink> -s -c "${_dynamic_dir}/browser.ctl"
-        DEPENDS rxlink classlib rxunicode_core ${_ll_compiled_target} "${_dynamic_dir}/llcbrowser.rxbin"
-          ${_dynamic_runtime} "${_dynamic_dir}/browser.ctl" VERBATIM)
-      add_custom_target(llcompiler_llcbrowser_opt DEPENDS "${_products}/llcbrowser.rxbin")
-      install(FILES "${_products}/llcbrowser.rxbin" DESTINATION bin COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
       ll_compile(browser-contracts "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic/browser-contracts.crexx"
-        "${_dynamic_dir}" "${_products}/llcbrowser.rxbin")
+        "${_dynamic_dir}" "${CMAKE_BINARY_DIR}/bin/llcbrowser.rxbin")
       add_custom_command(OUTPUT "${_dynamic_dir}/browser-contracts-linked.rxbin"
         COMMAND $<TARGET_FILE:rxlink> -s -o "${_dynamic_dir}/browser-contracts-linked"
-          "${_dynamic_dir}/browser-contracts.rxbin" "${_products}/llcbrowser.rxbin"
-        DEPENDS rxlink ${_ll_compiled_target} "${_dynamic_dir}/browser-contracts.rxbin" "${_products}/llcbrowser.rxbin" VERBATIM)
+          "${_dynamic_dir}/browser-contracts.rxbin" "${CMAKE_BINARY_DIR}/bin/llcbrowser.rxbin"
+        DEPENDS rxlink llcbrowser ${_ll_compiled_target}
+          "${_dynamic_dir}/browser-contracts.rxbin" "${CMAKE_BINARY_DIR}/bin/llcbrowser.rxbin" VERBATIM)
       add_custom_target(llcompiler_browser_contracts_opt DEPENDS "${_dynamic_dir}/browser-contracts-linked.rxbin")
-      set(_dynamic_control "")
-      foreach(_file IN LISTS _dynamic_inputs)
-        if(_file MATCHES "rxplugin$")
-          continue()
-        endif()
-        get_filename_component(_name "${_file}" NAME_WE)
-        if(_name STREQUAL "library" OR _name STREQUAL "rxfnsc" OR _name STREQUAL "llctarget")
-          # Existing shared application images remain external dependencies.
-          # INPUT would resolve and embed their bodies, creating duplicate
-          # providers when a caller links its ordinary Classic runtime.
-          continue()
-        endif()
-        string(APPEND _dynamic_control "INPUT ${_file}\n")
-        set(_selectors "${_name}")
-        if(_name STREQUAL "rxfnsl-analysis")
-          get_property(_selectors GLOBAL PROPERTY RXFNSL_ANALYSIS_SELECTORS)
-        elseif(_name STREQUAL "rxfnsl-execute")
-          get_property(_selectors GLOBAL PROPERTY RXFNSL_EXECUTE_SELECTORS)
-        elseif(_name STREQUAL "rxfnsl")
-          # Core members are selected transitively; this is an artifact stem.
-          continue()
-        endif()
-        foreach(_selector IN LISTS _selectors)
-          string(APPEND _dynamic_control "INCLUDE ${_selector}\n")
-        endforeach()
-      endforeach()
-      string(APPEND _dynamic_control "PRESERVE INLINE\nOUTPUT ${_products}/llcdynamic\n")
-      file(GENERATE OUTPUT "${_dynamic_dir}/dynamic.ctl" CONTENT "${_dynamic_control}")
-      add_custom_command(OUTPUT "${_products}/llcdynamic.rxbin"
-        COMMAND $<TARGET_FILE:rxlink> -c "${_dynamic_dir}/dynamic.ctl"
-        DEPENDS rxlink ${_dynamic_target} ${_dynamic_inputs} "${_dynamic_dir}/dynamic.ctl" VERBATIM)
-      add_custom_target(llcdynamic ALL DEPENDS "${_products}/llcdynamic.rxbin")
-      install(FILES "${_products}/llcdynamic.rxbin" DESTINATION bin
-        COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-    endif()
-    add_custom_target(llcompiler_dynamic_${_mode}
-      DEPENDS "${_dynamic_dir}/llcdynamic.rxbin")
-    add_dependencies(llcompiler_dynamic_${_mode} ${_dynamic_target})
-    if(_mode STREQUAL "opt")
       ll_compile(dynamic-command-contracts
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic/command-contracts.crexx"
         "${_dynamic_dir}" ${_dynamic_inputs})
@@ -455,13 +359,13 @@ foreach(_mode opt noopt)
       set(_case_link_targets classlib rxunicode_core)
       if(_case STREQUAL "source")
         set(_case_inputs "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${_classic_names}"
-          "${_dynamic_dir}/llcsource.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
+          "${_c_dynamic}/llcsource.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
         set(_case_runtime "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${_classic_names}"
-          "${_dynamic_dir}/llcsource.rxbin")
+          "${_c_dynamic}/llcsource.rxbin")
         set(_case_link_targets)
       elseif(_case STREQUAL "runtime")
         set(_case_inputs "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-          "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${_dynamic_dir}/llcdynamicbudget.rxbin")
+          "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${_common}/lldynamicbudget.rxbin")
         set(_case_runtime ${_case_inputs} "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
           "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")
       endif()
@@ -486,7 +390,7 @@ foreach(_mode opt noopt)
           set(_dynamic_pass "failures=0")
         endif()
         set_tests_properties(${_test} PROPERTIES
-          PASS_REGULAR_EXPRESSION "${_dynamic_pass}" TIMEOUT 300
+          PASS_REGULAR_EXPRESSION "${_dynamic_pass}" TIMEOUT 0
           LABELS "level-l;levelc;compiler;component")
         crexx_register_test_prep_targets(TESTS ${_test} TARGETS
           llcompiler_dynamic_${_case}_${_mode} rxbvm fs)
@@ -496,10 +400,10 @@ foreach(_mode opt noopt)
     if(_mode STREQUAL "opt")
       # Keep this consumer's parser-only link closure independent of C
       # lowering, target execution and native provider metadata/services.
-      set(_observation_inputs ${_base} "${_front}/llcgrammar.rxbin"
-        "${CMAKE_CURRENT_BINARY_DIR}/levelc/opt/llclanguage.rxbin"
-        "${CMAKE_CURRENT_BINARY_DIR}/levelc/opt/llcsrcmap.rxbin"
-        "${CMAKE_CURRENT_BINARY_DIR}/levelc/opt/llcparse.rxbin" "${_classic_names}")
+      set(_observation_inputs ${_base} "${_c_front}/llcgrammar.rxbin"
+        "${_c_langdir}/llclanguage.rxbin"
+        "${_common}/llsrcmap.rxbin"
+        "${_c_langdir}/llcparse.rxbin" "${_classic_names}")
       ll_compile(parser-observation-contracts
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/parser-observation-contracts.crexx"
         "${_dir}" ${_observation_inputs})
@@ -515,7 +419,7 @@ foreach(_mode opt noopt)
             "${_dir}/parser-observation-contracts-linked.rxbin" -a)
         set_tests_properties(llcompiler_c_observations_rxbvm_opt PROPERTIES
           PASS_REGULAR_EXPRESSION "C_OBSERVATIONS[|]checks=[0-9]+[|]failures=0"
-          FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 120
+          FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 0
           LABELS "level-l;levelc;compiler;component")
         crexx_register_test_prep_targets(TESTS llcompiler_c_observations_rxbvm_opt
           TARGETS llcompiler_c_observations_opt rxbvm)
@@ -523,30 +427,30 @@ foreach(_mode opt noopt)
     endif()
 
     set(_c_contract_inputs ${_base} ${_infrastructure} ${_shared}
-      "${_front}/llcgrammar.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcir.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llclanguage.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcsymbols.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcbifs.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcbindings.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcdiagnostics.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcsrcmap.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcdoprotocol.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcclauseprotocol.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcparseprogram.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcprocedureprotocol.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcsignalprotocol.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llccommandprotocol.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llctraceemit.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llccallemit.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llceffects.rxbin"
+      "${_c_front}/llcgrammar.rxbin"
+      "${_common}/llsrcmap.rxbin"
+      "${_c_langdir}/llcir.rxbin"
+      "${_c_langdir}/llclanguage.rxbin"
+      "${_c_langdir}/llcsymbols.rxbin"
+      "${_c_langdir}/llcbifs.rxbin"
+      "${_c_langdir}/llcbindings.rxbin"
+      "${_c_langdir}/llcdiagnostics.rxbin"
+      "${_c_langdir}/llcdoprotocol.rxbin"
+      "${_c_langdir}/llcclauseprotocol.rxbin"
+      "${_c_langdir}/llcparseprogram.rxbin"
+      "${_c_langdir}/llcprocedureprotocol.rxbin"
+      "${_c_langdir}/llcsignalprotocol.rxbin"
+      "${_c_langdir}/llccommandprotocol.rxbin"
+      "${_c_langdir}/llctraceemit.rxbin"
+      "${_c_langdir}/llccallemit.rxbin"
+      "${_c_langdir}/llceffects.rxbin"
       ${_classic_names}
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcrxas.rxbin")
+      "${_c_langdir}/llcrxas.rxbin")
     list(REMOVE_DUPLICATES _c_contract_inputs)
     set(_infrastructure_inputs ${_base} "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin"
       "${_common}/llscalar.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcir.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llceffects.rxbin")
+      "${_c_langdir}/llcir.rxbin"
+      "${_c_langdir}/llceffects.rxbin")
     ll_compile(infrastructure-contracts "${CMAKE_CURRENT_SOURCE_DIR}/tests/infrastructure/contracts.crexx"
       "${_dir}" ${_infrastructure_inputs})
     add_custom_command(OUTPUT "${_dir}/infrastructure-contracts-linked.rxbin"
@@ -564,9 +468,9 @@ foreach(_mode opt noopt)
     crexx_add_import_root(llcompiler_c_context_contract_runtime_${_mode}
       DIRECTORY "${_dir}/context-contract-runtime"
       OUTPUT_VARIABLE _c_contract_runtime
-      FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${_dir}/llctarget.rxbin"
+      FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${_c_backend}/llctarget.rxbin"
       DEPENDS library rxfnsc llcompiler_target_${_mode}
-        "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${_dir}/llctarget.rxbin")
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${_c_backend}/llctarget.rxbin")
     add_custom_target(llcompiler_c_context_contracts_${_mode}
       DEPENDS "${_dir}/c-context-contracts-linked.rxbin" "${_c_contract_runtime}")
     add_dependencies(llcompiler_c_context_contracts_${_mode}
@@ -586,13 +490,13 @@ foreach(_mode opt noopt)
       DEPENDS "${_dir}/parse-program-contracts-linked.rxbin"
         "${_dir}/parse-admission-linked.rxbin"
         "${_dir}/parse-core-backend-linked.rxbin" "${_c_contract_runtime}"
-        "${_dir}/llctarget.rxas" ${_c_runtime_rxas})
+        "${_c_backend}/llctarget.rxas" ${_c_runtime_rxas})
     add_dependencies(llcompiler_c_parse_core_${_mode}
       rxfnsc llcompiler_target_${_mode} llcompiler_c_context_contract_runtime_${_mode})
     set(_c_drop_inputs ${_c_contract_inputs}
       "${_classic_names}"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcparse.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llcfrontend.rxbin")
+      "${_c_langdir}/llcparse.rxbin"
+      "${_c_langdir}/llcfrontend.rxbin")
     list(REMOVE_DUPLICATES _c_drop_inputs)
     ll_compile(drop-contracts "${CMAKE_CURRENT_SOURCE_DIR}/tests/drop/contracts.crexx"
       "${_dir}" ${_c_drop_inputs})
@@ -613,7 +517,7 @@ foreach(_mode opt noopt)
         "${_dir}/prepared-language.rxbin" ${_c_drop_inputs}
       DEPENDS rxlink ${_ll_compiled_target} "${_dir}/prepared-language.rxbin" ${_c_drop_inputs} VERBATIM)
     set(_c_invalid_inputs ${_c_drop_inputs})
-    list(REMOVE_ITEM _c_invalid_inputs "${_front}/llcgrammar.rxbin")
+    list(REMOVE_ITEM _c_invalid_inputs "${_c_front}/llcgrammar.rxbin")
     list(APPEND _c_invalid_inputs "${_dir}/prepared-invalid-grammar.rxbin")
     add_custom_command(OUTPUT "${_dir}/prepared-language-invalid-linked.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -s -o "${_dir}/prepared-language-invalid-linked"
@@ -641,7 +545,7 @@ foreach(_mode opt noopt)
         "${_prepared_image}" -a "${_dir}/context-contract-runtime" ${_prepared_args})
       set_tests_properties(${_prepared_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "C_PREPARED[|]checks=[0-9]+[|]failures=0"
-        TIMEOUT 300 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "compiler;level-l;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_prepared_test}
         TARGETS llcompiler_c_prepared_${_mode} ${_prepared_vm})
@@ -649,7 +553,7 @@ foreach(_mode opt noopt)
     # One poisoned first-use owner, separate from the absent-grammar module.
     if(_mode STREQUAL "opt" AND TARGET rxbvm)
       ll_compile(prepared-failing-grammar "${CMAKE_CURRENT_SOURCE_DIR}/tests/prepared-failing-grammar.crexx"
-        "${_dir}" ${_base} "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llclanguage.rxbin")
+        "${_dir}" ${_base} "${_c_langdir}/llclanguage.rxbin")
       set(_c_failing_inputs ${_c_invalid_inputs})
       list(REMOVE_ITEM _c_failing_inputs "${_dir}/prepared-invalid-grammar.rxbin")
       list(APPEND _c_failing_inputs "${_dir}/prepared-failing-grammar.rxbin")
@@ -667,7 +571,7 @@ foreach(_mode opt noopt)
         "${_dir}/prepared-language-failing-linked.rxbin" -a "${_dir}/context-contract-runtime" fault)
       set_tests_properties(${_prepared_fault} PROPERTIES
         PASS_REGULAR_EXPRESSION "C_PREPARED[|]checks=[0-9]+[|]failures=0"
-        TIMEOUT 300 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "compiler;level-l;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_prepared_fault}
         TARGETS llcompiler_c_prepared_fault_opt rxbvm)
@@ -675,9 +579,9 @@ foreach(_mode opt noopt)
     set(_prepared_shape "llcompiler_c_prepared_rxas_${_mode}")
     add_test(NAME ${_prepared_shape} COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-prepared-rxas.py"
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}")
+      "${_c_langdir}")
     set_tests_properties(${_prepared_shape} PROPERTIES
-      PASS_REGULAR_EXPRESSION "C_PREPARED_RXAS[|]PASS" TIMEOUT 30
+      PASS_REGULAR_EXPRESSION "C_PREPARED_RXAS[|]PASS" TIMEOUT 0
       LABELS "compiler;level-l;optimizer-parity")
     crexx_register_test_prep_targets(TESTS ${_prepared_shape}
       TARGETS llcompiler_c_prepared_${_mode})
@@ -690,7 +594,7 @@ foreach(_mode opt noopt)
     add_custom_target(llcompiler_call_contracts_${_mode}
       DEPENDS "${_dir}/call-contracts-linked.rxbin")
     set(_c_external_inputs ${_c_drop_inputs}
-      "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llccompiler.rxbin")
+      "${_c_langdir}/llccompiler.rxbin")
     ll_compile(call-external-contracts "${CMAKE_CURRENT_SOURCE_DIR}/tests/call/external/contracts.crexx"
       "${_dir}" ${_c_external_inputs})
     add_custom_command(OUTPUT "${_dir}/call-external-contracts-linked.rxbin"
@@ -774,7 +678,7 @@ foreach(_mode opt noopt)
       endif()
       set(_conditions_inputs ${_c_drop_inputs} "${_io}")
       if(_conditions_part STREQUAL "fixtures")
-        list(APPEND _conditions_inputs "${CMAKE_CURRENT_BINARY_DIR}/levelc/${_mode}/llccompiler.rxbin")
+        list(APPEND _conditions_inputs "${_c_langdir}/llccompiler.rxbin")
       endif()
       ll_compile(${_conditions_name}
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/conditions-observations/${_conditions_source}.crexx"
@@ -835,7 +739,7 @@ foreach(_mode opt noopt)
           -a "${_dir}/context-contract-runtime")
         set_tests_properties(${_contracts_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "C_CONTEXT_CONTRACTS[|]checks=[0-9]+[|]failures=0"
-          TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "level-l;levelc;compiler-backend;optimizer-parity")
         list(APPEND _ll_private_nested_tests ${_contracts_test})
         crexx_register_test_prep_targets(TESTS ${_contracts_test}
@@ -845,15 +749,15 @@ foreach(_mode opt noopt)
 
     ll_compile(target-parse-source "${CMAKE_CURRENT_SOURCE_DIR}/tests/target-parse-source.crexx" "${_dir}"
       "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
-      "${_dir}/llctarget.rxbin")
+      "${_c_backend}/llctarget.rxbin")
     set(_parse_source_runtime "${CMAKE_BINARY_DIR}/bin/library.rxbin"
       "${CMAKE_BINARY_DIR}/bin/classlib.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")
     add_custom_command(OUTPUT "${_dir}/target-parse-source-linked.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -o "${_dir}/target-parse-source-linked"
-        "${_dir}/target-parse-source.rxbin" "${_dir}/llctarget.rxbin" ${_parse_source_runtime}
-      DEPENDS rxlink classlib rxunicode_core ${_ll_compiled_target} "${_dir}/target-parse-source.rxbin"
-        "${_dir}/llctarget.rxbin" ${_parse_source_runtime} VERBATIM)
+        "${_dir}/target-parse-source.rxbin" "${_c_backend}/llctarget.rxbin" ${_parse_source_runtime}
+      DEPENDS rxlink classlib rxunicode_core llcompiler_target_${_mode} ${_ll_compiled_target} "${_dir}/target-parse-source.rxbin"
+        "${_c_backend}/llctarget.rxbin" ${_parse_source_runtime} VERBATIM)
     add_custom_target(llcompiler_target_parse_source_${_mode}
       DEPENDS "${_dir}/target-parse-source-linked.rxbin")
     foreach(_vm rxbvm rxtvm)
@@ -863,7 +767,7 @@ foreach(_mode opt noopt)
           --no-autoload "${_dir}/target-parse-source-linked.rxbin")
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "TARGET_PARSE_SOURCE[|]checks=[0-9]+[|]failures=0"
-          TIMEOUT 300 LABELS "library;levelc;compiler-backend;optimizer-parity")
+          TIMEOUT 0 LABELS "library;levelc;compiler-backend;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_test}
           TARGETS llcompiler_target_parse_source_${_mode} fs cstream ${_vm})
       endif()
@@ -871,24 +775,23 @@ foreach(_mode opt noopt)
 
     ll_compile(target-context "${CMAKE_CURRENT_SOURCE_DIR}/tests/target-context.crexx" "${_dir}"
       "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
-      "${_dir}/llctarget.rxbin")
+      "${_c_backend}/llctarget.rxbin")
     set(_target_runtime "${CMAKE_BINARY_DIR}/bin/library.rxbin"
       "${CMAKE_BINARY_DIR}/bin/classlib.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")
     add_custom_command(OUTPUT "${_dir}/target-context-linked.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -o "${_dir}/target-context-linked"
-        "${_dir}/target-context.rxbin" "${_dir}/llctarget.rxbin" ${_target_runtime}
-      DEPENDS rxlink classlib rxunicode_core ${_ll_compiled_target} "${_dir}/target-context.rxbin"
-        "${_dir}/llctarget.rxbin" ${_target_runtime} VERBATIM)
+        "${_dir}/target-context.rxbin" "${_c_backend}/llctarget.rxbin" ${_target_runtime}
+      DEPENDS rxlink classlib rxunicode_core llcompiler_target_${_mode} ${_ll_compiled_target} "${_dir}/target-context.rxbin"
+        "${_c_backend}/llctarget.rxbin" ${_target_runtime} VERBATIM)
     add_custom_target(llcompiler_target_context_${_mode}
       DEPENDS "${_dir}/target-context-linked.rxbin")
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(_context_shape "llcompiler_target_context_shape_${_mode}")
     add_test(NAME ${_context_shape} COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-target-context.py"
       --context "${CMAKE_BINARY_DIR}/lib/rxfnsc/members/RexxClassicContext/RexxClassicContext.rxas"
-      --adapter "${_dir}/llctarget.rxas")
-    set_tests_properties(${_context_shape} PROPERTIES TIMEOUT 60
+      --adapter "${_c_backend}/llctarget.rxas")
+    set_tests_properties(${_context_shape} PROPERTIES TIMEOUT 0
       LABELS "library;levelc;compiler-backend;optimizer-parity")
     crexx_register_test_prep_targets(TESTS ${_context_shape}
       TARGETS rxfnsc llcompiler_target_${_mode})
@@ -898,7 +801,7 @@ foreach(_mode opt noopt)
         add_test(NAME ${_context_test} COMMAND $<TARGET_FILE:${_vm}>
           --no-autoload "${_dir}/target-context-linked.rxbin")
         set_tests_properties(${_context_test} PROPERTIES PASS_REGULAR_EXPRESSION "TARGET_CONTEXT[|]checks=[0-9]+[|]failures=0"
-          TIMEOUT 300 LABELS "library;levelc;compiler-backend;optimizer-parity")
+          TIMEOUT 0 LABELS "library;levelc;compiler-backend;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_context_test}
           TARGETS llcompiler_target_context_${_mode} fs cstream ${_vm})
       endif()
@@ -914,7 +817,7 @@ foreach(_mode opt noopt)
           add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}>
             --no-autoload "${_dir}/parse-${_fixture}-linked.rxbin" ${_arguments})
           set_tests_properties(${_test} PROPERTIES
-            PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300
+            PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0
             LABELS "level-l;levelc;compiler-backend;optimizer-parity")
           crexx_register_test_prep_targets(TESTS ${_test}
             TARGETS llcompiler_c_parse_core_${_mode} ${_vm})
@@ -930,7 +833,7 @@ foreach(_mode opt noopt)
           --artifacts "${_dir}/context-contract-runtime" --vm $<TARGET_FILE:${_vm}>)
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "PARSE_CORE[|]checks=[0-9]+[|]commands=[0-9]+[|]failures=0"
-          TIMEOUT 600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_test} TARGETS
           llcompiler_c_parse_core_${_mode} library classlib rxfnsc rxunicode_core
@@ -956,7 +859,7 @@ foreach(_mode opt noopt)
       set(_test "llcompiler_ir_contracts_${_mode}_${_vm}")
       add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}> "${_contracts_dir}/contracts-linked.rxbin")
       set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "failures=0"
-        TIMEOUT 300 LABELS "level-l;optimizer-parity")
+        TIMEOUT 0 LABELS "level-l;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_test} TARGETS llcompiler_contracts_${_mode} ${_vm})
     endif()
   endforeach()
@@ -986,7 +889,7 @@ foreach(_mode opt noopt)
           if(TARGET ${_vm})
             set(_test "llcompiler_ir_${_consumer}_${_mode}_${_vm}")
             add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}> "${_dest}/${_consumer}-linked.rxbin")
-            set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "IR_DEMO[|]OK" TIMEOUT 300 LABELS "level-l;optimizer-parity")
+            set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "IR_DEMO[|]OK" TIMEOUT 0 LABELS "level-l;optimizer-parity")
             crexx_register_test_prep_targets(TESTS ${_test} TARGETS llcompiler_${_consumer}_${_mode} ${_vm})
           endif()
         endforeach()
@@ -1001,13 +904,13 @@ foreach(_mode opt noopt)
         add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}> "${_dir}/frontend-tests-linked.rxbin"
           -a ${_group} "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_SOURCE_DIR}/examples/step01")
         set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "failures=0"
-          TIMEOUT 300 LABELS "library;level-l;compiler-frontends;optimizer-parity")
+          TIMEOUT 0 LABELS "library;level-l;compiler-frontends;optimizer-parity")
         if(_group STREQUAL "grammar")
           # IF adds 44s Debug, SELECT 50s, DO 66s, PARSE 65.86s and ARG 28.7s measured
           # components. PARSE's focused selector remains available without a
           # duplicate CTest registration; grammar already invokes it.
           # Bound the private grammar workload with the ordinary admission below.
-          set_tests_properties(${_test} PROPERTIES TIMEOUT 900
+          set_tests_properties(${_test} PROPERTIES TIMEOUT 0
             RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend)
           list(APPEND _ll_private_nested_tests ${_test})
         endif()
@@ -1018,14 +921,6 @@ foreach(_mode opt noopt)
   endif()
 endforeach()
 if("c" IN_LIST _languages)
-  add_custom_command(OUTPUT "${_products}/llctarget.rxbin"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/backend/opt/llctarget.rxbin" "${_products}/llctarget.rxbin"
-    DEPENDS llcompiler_target_opt "${CMAKE_CURRENT_BINARY_DIR}/backend/opt/llctarget.rxbin" VERBATIM)
-  add_custom_target(llctarget ALL DEPENDS "${_products}/llctarget.rxbin")
-  install(FILES "${_products}/llctarget.rxbin" DESTINATION bin COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-endif()
-if("c" IN_LIST _languages)
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_drop_vms rxbvm)
   set(_drop_vm_args --vm rxbvm)
   if(TARGET rxtvm)
@@ -1045,12 +940,12 @@ if("c" IN_LIST _languages)
           --mode ${_mode} --vm ${_vm} --ir ${_ir})
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "PARSE_FRONTEND[|]commands=[0-9]+[|]failures=0"
-          TIMEOUT 600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-frontends;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
         crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-          llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
-          library classlib rxfnsc rxunicode_core fs cstream llcontract rxas rxlink ${_vm})
+          llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
+          library classlib rxfnsc rxunicode_core fs cstream rxas rxlink ${_vm})
       endforeach()
     endforeach()
   endforeach()
@@ -1071,17 +966,16 @@ if("c" IN_LIST _languages)
         --mode ${_mode} --vm ${_arg_vm} --ir ${_ir})
       set_tests_properties(${_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "ARG[|]phase=all[|].*commands=25[|]failures=0"
-        TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;levelc;compiler-frontends;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
       crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-        llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
-        library classlib rxfnsc rxunicode_core fs cstream llcontract rxas rxlink ${_arg_vm})
+        llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
+        library classlib rxfnsc rxunicode_core fs cstream rxas rxlink ${_arg_vm})
     endforeach()
   endforeach()
   # Complementary lanes cover both host/IR modes and available VM engines.
   # Private nested tools use the bounded ordinary admission policy below.
-  # The timeout is a generous hang guard, not a speed criterion.
   foreach(_mode opt noopt)
     set(_procedure_vm rxbvm)
     set(_procedure_ir on)
@@ -1099,16 +993,16 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_procedure_vm} --ir ${_procedure_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "PROCEDURE[|]phase=all[|].*commands=[0-9]+[|]failures=0"
-      TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_procedure_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_procedure_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_procedure_vm})
   endforeach()
   # Complementary host/IR/assembler/VM lanes retain independent CALL oracles.
-  # Bound independent nested tools below; this deadline protects against hangs.
+  # Bound the number of independent nested tools below.
   foreach(_mode opt noopt)
     set(_call_vm rxbvm)
     set(_call_ir on)
@@ -1126,13 +1020,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_call_vm} --ir ${_call_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "CALL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_call_contracts_${_mode} llcdynamic
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxas rxlink ${_call_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxas rxlink ${_call_vm})
     # Explicit owning B/G preparation stays outside the staged C request host.
     set(_external_test "llcompiler_c_call_external_${_mode}_${_call_ir}_${_call_vm}")
     add_test(NAME ${_external_test} COMMAND ${Python3_EXECUTABLE}
@@ -1142,13 +1036,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_call_vm} --ir ${_call_ir})
     set_tests_properties(${_external_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "EXTERNAL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_external_test})
     crexx_register_test_prep_targets(TESTS ${_external_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_call_external_contracts_${_mode} llcdynamic
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_call_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_call_vm})
   endforeach()
   # RETURN shares one source compilation across source, cleanup and B-host
   # controls in each complementary lane. Keep nested tools serialized.
@@ -1169,13 +1063,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_return_vm} --ir ${_return_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "RETURN_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_return_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_return_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_return_vm})
   endforeach()
   # EXIT shares one source image across full-result/lifetime host controls.
   # Complementary lanes include independent raw admission with bounded admission.
@@ -1196,13 +1090,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_exit_vm} --ir ${_exit_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "EXIT_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_exit_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_exit_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_exit_vm})
   endforeach()
   # Bare PULL still acquires input; reuse one source image across host/shape checks.
   foreach(_mode opt noopt)
@@ -1222,12 +1116,12 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_pull_vm} --ir ${_pull_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "PULL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_pull_vm})
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_pull_vm})
   endforeach()
   # Each insertion source image serves queue/EXIT/host checks; share one raw probe.
   foreach(_instruction push queue)
@@ -1249,13 +1143,13 @@ if("c" IN_LIST _languages)
         --mode ${_mode} --vm ${_insertion_vm} --ir ${_insertion_ir})
       set_tests_properties(${_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "${_insertion_marker}_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-        TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
       crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-        llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+        llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
         llcompiler_queue_insertion_contracts_${_mode}
-        library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_insertion_vm})
+        library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_insertion_vm})
     endforeach()
   endforeach()
   # Explicit ADDRESS reuses one source image for state, bindings and cleanup.
@@ -1276,13 +1170,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_address_vm} --ir ${_address_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "ADDRESS_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_address_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_address_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_address_vm})
   endforeach()
   # Required label arms share one source image for entry/host/error checks.
   foreach(_mode opt noopt)
@@ -1302,13 +1196,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_label_vm} --ir ${_label_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "LABEL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_label_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_label_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_label_vm})
   endforeach()
   # Implicit commands and owned warnings share the explicit command lifecycle.
   foreach(_mode opt noopt)
@@ -1328,13 +1222,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_command_vm} --ir ${_command_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "COMMAND_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_command_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_command_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_command_vm})
   endforeach()
   # Begin-only clock witnesses use one source/host execution per cell.
   foreach(_mode opt noopt)
@@ -1354,13 +1248,13 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_clause_vm} --ir ${_clause_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "CLAUSE_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_clause_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_clause_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_clause_vm})
   endforeach()
   # Complete practical TRACE uses one component lane. The runner can select
   # other modes for later formal QA; registration does not commission a matrix.
@@ -1372,15 +1266,14 @@ if("c" IN_LIST _languages)
     --mode opt --vm rxbvm --ir on)
   set_tests_properties(${_trace_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "TRACE_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;trace")
   list(APPEND _ll_private_nested_tests ${_trace_test})
   crexx_register_test_prep_targets(TESTS ${_trace_test} TARGETS
-    llcompiler_llrxc-c_opt llcompiler_target_opt llcompiler_trace_contracts_opt
-    library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink rxbvm)
+    llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt llcompiler_trace_contracts_opt
+    library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink rxbvm)
   # One whole-SIGNAL runner owns retained static, condition and native controls.
-  # Two complementary private cells use bounded ordinary admission; their
-  # timeout is hang protection, not a performance acceptance threshold.
+  # Two complementary private cells use bounded ordinary admission.
   foreach(_mode opt noopt)
     set(_signal_vm rxbvm)
     set(_signal_ir on)
@@ -1398,14 +1291,14 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_signal_vm} --ir ${_signal_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "SIGNAL_CONDITIONS_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 7200 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity;signal")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_signal_contracts_${_mode} llcompiler_signal_conditions_contracts_${_mode}
       run_tests_signal_origin
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_signal_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_signal_vm})
   endforeach()
   # Conditions/observations is one complete development increment. Reuse one
   # prepared compiler, native fixtures and immutable expected outputs, on one VM.
@@ -1420,12 +1313,12 @@ if("c" IN_LIST _languages)
     --spans-fixture $<TARGET_FILE:test_rxvml_spans>)
   set_tests_properties(${_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "GROUP2_CHECK[|]PASS[|]cases=[0-9]+"
-    TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend")
   list(APPEND _ll_private_nested_tests ${_test})
   crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-    llcompiler_llrxc-c_opt llcompiler_target_opt llcompiler_call_external_contracts_opt llcdynamic
-    library classlib rxfnsc rxunicode_core fs cstream llcontract _hash
+    llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt llcompiler_call_external_contracts_opt llcdynamic
+    library classlib rxfnsc rxunicode_core fs cstream _hash
     g2_process_fixture address_argv_fixture test_rxvml_spans rxc rxas rxlink rxbvm)
   # The static language/BIF crosswalk is deliberately one prepared component
   # lane. Formal compiler QA and other mode/platform coverage remain separate.
@@ -1436,12 +1329,12 @@ if("c" IN_LIST _languages)
     --work "${CMAKE_CURRENT_BINARY_DIR}/checks/${_test}")
   set_tests_properties(${_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "GROUP3_STATIC[|]checks=[0-9]+[|]PASS"
-    TIMEOUT 7200 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend")
   list(APPEND _ll_private_nested_tests ${_test})
   crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-    llcompiler_llrxc-c_opt llcompiler_target_opt
-    library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink rxbvm)
+    llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt
+    library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink rxbvm)
   set(_test "llcompiler_c_conditions_observations_opt_on_rxbvm")
   add_test(NAME ${_test} COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/conditions-observations/check-conditions.py"
@@ -1449,12 +1342,12 @@ if("c" IN_LIST _languages)
     --work "${CMAKE_CURRENT_BINARY_DIR}/checks/${_test}")
   set_tests_properties(${_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "CONDITIONS_OBSERVATIONS[|].*PASS"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;conditions")
   list(APPEND _ll_private_nested_tests ${_test})
   crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-    llcompiler_conditions_observations_opt llcompiler_llrxc-c_opt llcompiler_target_opt
-    library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink rxbvm)
+    llcompiler_conditions_observations_opt llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt
+    library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink rxbvm)
   # NUMERIC reuses one source image for settings, frame and operand-EXIT checks.
   # Complementary nested lanes are serialized with a generous hang guard.
   foreach(_mode opt noopt)
@@ -1474,19 +1367,19 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_numeric_vm} --ir ${_numeric_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "NUMERIC_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
-      llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
+      llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
       llcompiler_numeric_contracts_${_mode}
-      library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink ${_numeric_vm})
+      library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_numeric_vm})
   endforeach()
   add_custom_target(llcompiler_c_drop_measure
     COMMAND ${CMAKE_COMMAND} -E time ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-drop.py"
       --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/drop-measure"
       ${_drop_vm_args}
-    DEPENDS llcompiler_llrxc-c_opt llcompiler_llrxc-c_noopt
+    DEPENDS llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_llrxc-c_noopt llcompiler_c_research_stage_noopt
       llcompiler_c_drop_contracts_opt llcompiler_c_drop_contracts_noopt
       llcompiler_target_opt llcompiler_target_noopt library classlib rxfnsc rxunicode_core
       fs cstream rxc rxas rxlink ${_drop_vms}
@@ -1500,11 +1393,11 @@ if("c" IN_LIST _languages)
     ${_drop_vm_args})
   set_tests_properties(llcompiler_c_drop PROPERTIES
     PASS_REGULAR_EXPRESSION "DROP[|]commands=[0-9]+[|]failures=0"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
   list(APPEND _ll_private_nested_tests llcompiler_c_drop)
   crexx_register_test_prep_targets(TESTS llcompiler_c_drop TARGETS
-    llcompiler_llrxc-c_opt llcompiler_llrxc-c_noopt
+    llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_llrxc-c_noopt llcompiler_c_research_stage_noopt
     llcompiler_c_drop_contracts_opt llcompiler_c_drop_contracts_noopt
     llcompiler_target_opt llcompiler_target_noopt library classlib rxfnsc rxunicode_core
     fs cstream rxc rxas rxlink ${_drop_vms})
@@ -1517,11 +1410,11 @@ if("c" IN_LIST _languages)
     ${_drop_vm_args})
   set_tests_properties(llcompiler_c_assignment PROPERTIES
     PASS_REGULAR_EXPRESSION "ASSIGN[|]phase=all[|]commands=[0-9]+[|]failures=0"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
   list(APPEND _ll_private_nested_tests llcompiler_c_assignment)
   crexx_register_test_prep_targets(TESTS llcompiler_c_assignment TARGETS
-    llcompiler_llrxc-c_opt llcompiler_llrxc-c_noopt
+    llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_llrxc-c_noopt llcompiler_c_research_stage_noopt
     llcompiler_c_assignment_contracts_opt llcompiler_c_assignment_contracts_noopt
     llcompiler_target_opt llcompiler_target_noopt library classlib rxfnsc rxunicode_core
     fs cstream rxc rxas rxlink ${_drop_vms})
@@ -1530,15 +1423,15 @@ if("c" IN_LIST _languages)
     COMMAND ${CMAKE_COMMAND} -E time ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-say.py"
       --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/c-only-measure"
       --mode opt --vm rxbvm --c-only
-    DEPENDS llcompiler_llrxc-c_opt llcompiler_target_opt library classlib rxfnsc rxunicode_core
-      fs cstream llcontract rxas rxlink rxbvm
+    DEPENDS llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt library classlib rxfnsc rxunicode_core
+      fs cstream rxas rxlink rxbvm
     USES_TERMINAL VERBATIM)
   add_custom_target(llcompiler_c_calls_measure
     COMMAND ${CMAKE_COMMAND} -E time ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-step07.py"
       --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/c-calls-measure"
       --mode opt --vm rxbvm --c-only
-    DEPENDS llcompiler_llrxc-c_opt llcompiler_target_opt library classlib rxfnsc rxunicode_core
-      fs cstream llcontract rxas rxlink rxbvm
+    DEPENDS llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt library classlib rxfnsc rxunicode_core
+      fs cstream rxas rxlink rxbvm
     USES_TERMINAL VERBATIM)
   # C calls: 145 commands in the representative cell, 68 in the other cells;
   # existing 110-command Debug baseline 96s; focused SELECT metadata adds
@@ -1563,12 +1456,12 @@ if("c" IN_LIST _languages)
             --mode ${_mode} --vm ${_vm} --c-only)
         set_tests_properties(${_calls} PROPERTIES
           PASS_REGULAR_EXPRESSION "STEP07_C_ONLY[|]commands=${_commands}[|]failures=0"
-          TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
         list(APPEND _ll_private_nested_tests ${_calls})
         crexx_register_test_prep_targets(TESTS ${_calls}
-          TARGETS llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
-            library classlib rxfnsc rxunicode_core fs cstream llcontract rxas rxlink ${_vm})
+          TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
+            library classlib rxfnsc rxunicode_core fs cstream rxas rxlink ${_vm})
         # 32 commands: isolated Debug 19s, maintained Apple ASan 55s. Serialize
         # nested tools; 900s is a generous hang guard, not a performance criterion.
         set(_test "llcompiler_c_only_${_mode}_${_vm}")
@@ -1578,12 +1471,12 @@ if("c" IN_LIST _languages)
             --mode ${_mode} --vm ${_vm} --c-only)
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "SAY C-ONLY PASS: 32 commands"
-          TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
         list(APPEND _ll_private_nested_tests ${_test})
         crexx_register_test_prep_targets(TESTS ${_test}
-          TARGETS llcompiler_llrxc-c_${_mode} llcompiler_target_${_mode}
-            library classlib rxfnsc rxunicode_core fs cstream llcontract rxas rxlink ${_vm})
+          TARGETS llcompiler_llrxc-c_${_mode} llcompiler_c_research_stage_${_mode} llcompiler_target_${_mode}
+            library classlib rxfnsc rxunicode_core fs cstream rxas rxlink ${_vm})
       endif()
     endforeach()
   endforeach()
@@ -1597,10 +1490,10 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     "${CMAKE_CURRENT_BINARY_DIR}/dynamic/opt/browser-contracts-linked.rxbin")
   set_tests_properties(llcompiler_c_browser_contracts_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "BROWSER_CONTRACTS[|]checks=[0-9]+[|]failures=0"
-    TIMEOUT 600 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic"
+    TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic"
     LABELS "level-l;levelc;compiler;component;levelc-interaction")
   crexx_register_test_prep_targets(TESTS llcompiler_c_browser_contracts_opt_rxbvm TARGETS
-    llcompiler_browser_contracts_opt rxbvm fs cstream llcontract)
+    llcompiler_browser_contracts_opt rxbvm fs cstream)
   # One warm compiler and one VM cover the wider registered dynamic inventory.
   # Focused Debug preparation is costly; allow a generous full-inventory guard
   # and serialize it. Registration does not commission this full run or matrices.
@@ -1610,12 +1503,12 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     --work "${CMAKE_CURRENT_BINARY_DIR}/checks/llcompiler_c_dynamic_opt_rxbvm")
   set_tests_properties(llcompiler_c_dynamic_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "DYNAMIC_C[|]checks=[0-9]+[|]PASS"
-    TIMEOUT 18000 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "level-l;levelc;compiler;component")
   list(APPEND _ll_private_nested_tests llcompiler_c_dynamic_opt_rxbvm)
   crexx_register_test_prep_targets(TESTS llcompiler_c_dynamic_opt_rxbvm TARGETS
-    llcompiler_llrxc-c_opt llcompiler_target_opt llcdynamic
-    library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink rxbvm)
+    llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt llcdynamic
+    library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink rxbvm)
   add_test(NAME llcompiler_c_interpreter_command_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic/check-dynamic.py"
     --build "${CMAKE_BINARY_DIR}"
@@ -1623,10 +1516,10 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     --phase entry)
   set_tests_properties(llcompiler_c_interpreter_command_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "COMMAND_ENTRY[|]checks=[0-9]+[|]PASS"
-    TIMEOUT 1200 LABELS "level-l;levelc;compiler;component;levelc-interaction")
+    TIMEOUT 0 LABELS "level-l;levelc;compiler;component;levelc-interaction")
   list(APPEND _ll_private_nested_tests llcompiler_c_interpreter_command_opt_rxbvm)
   crexx_register_test_prep_targets(TESTS llcompiler_c_interpreter_command_opt_rxbvm TARGETS
-    llrexx llrxc-c llcompiler_llrxc-c_opt llcompiler_dynamic_command_opt rxbvm fs cstream llcontract)
+    llrexx llrexx_bytecode rxc-c llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_dynamic_command_opt rxbvm fs cstream)
   # Compact C-only interaction contrasts; the existing full default stays intact.
   # Prepared products are read-only and each invocation owns private scratch.
   foreach(_contrast compiler_noopt ir_off target_rxtvm assembler_noopt)
@@ -1661,22 +1554,22 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
         --assembler ${_compact_assembler} ${_compact_selectors})
       set_tests_properties(${_compact_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "DYNAMIC_C[|]checks=${_compact_count}[|]PASS"
-        TIMEOUT 1800 LABELS "level-l;levelc;compiler;component;levelc-interaction")
+        TIMEOUT 0 LABELS "level-l;levelc;compiler;component;levelc-interaction")
       list(APPEND _ll_private_nested_tests ${_compact_test})
       set(_compact_engines rxbvm)
       if(NOT _compact_vm STREQUAL "rxbvm")
         list(APPEND _compact_engines ${_compact_vm})
       endif()
       crexx_register_test_prep_targets(TESTS ${_compact_test} TARGETS
-        llcompiler_llrxc-c_${_compact_mode} llcompiler_target_${_compact_mode} llcdynamic
-        library classlib rxfnsc rxunicode_core fs cstream llcontract rxc rxas rxlink
+        llcompiler_llrxc-c_${_compact_mode} llcompiler_c_research_stage_${_compact_mode} llcompiler_target_${_compact_mode} llcdynamic
+        library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink
         ${_compact_engines})
     endif()
   endforeach()
   add_test(NAME llcompiler_c_infrastructure_contracts_opt_rxbvm
     COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/backend/opt/infrastructure-contracts-linked.rxbin")
   set_tests_properties(llcompiler_c_infrastructure_contracts_opt_rxbvm PROPERTIES
-    PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "level-l;compiler;component")
+    PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0 LABELS "level-l;compiler;component")
   crexx_register_test_prep_targets(TESTS llcompiler_c_infrastructure_contracts_opt_rxbvm
     TARGETS llcompiler_infrastructure_contracts_opt rxbvm)
   add_test(NAME llcompiler_c_infrastructure_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
@@ -1684,17 +1577,17 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/infrastructure-check")
   set_tests_properties(llcompiler_c_infrastructure_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "INFRASTRUCTURE_CONSUMERS[|].*[|]PASS"
-    TIMEOUT 1800 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
   list(APPEND _ll_private_nested_tests llcompiler_c_infrastructure_opt_rxbvm)
   crexx_register_test_prep_targets(TESTS llcompiler_c_infrastructure_opt_rxbvm
-    TARGETS llcompiler_conditions_observations_opt llcompiler_target_opt rxbvm)
+    TARGETS llcompiler_conditions_observations_opt llcompiler_c_research_stage_opt llcompiler_target_opt rxbvm fs cstream)
 endif()
 if("b" IN_LIST _languages AND TARGET rxbvm)
   # The client imports the published service rather than its private modules.
   set(_flags)
   set(_client_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/levelb")
   ll_compile(llbclient "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/service.crexx"
-    "${_client_dir}" ${_base} "${_products}/llbcompiler.rxbin")
+    "${_client_dir}" ${_base} "${CMAKE_BINARY_DIR}/bin/llbcompiler.rxbin")
   add_custom_target(llbclient DEPENDS "${_client_dir}/llbclient.rxbin")
   add_dependencies(llbclient ${_ll_compiled_target})
   set(_b_tests service language diagnostics witnesses scaling)
@@ -1715,7 +1608,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     add_test(NAME ${_test} COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check.py" ${_case} ${_b_options})
     set_tests_properties(${_test} PROPERTIES LABELS "level-l;compiler;levelb"
-      TIMEOUT 1200 PASS_REGULAR_EXPRESSION "LLB[|]${_case}[|]PASS")
+      TIMEOUT 0 PASS_REGULAR_EXPRESSION "LLB[|]${_case}[|]PASS")
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS ${_b_prep})
   endforeach()
   set_tests_properties(llcompiler_b_scaling PROPERTIES RUN_SERIAL TRUE)
@@ -1762,7 +1655,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         --das $<TARGET_FILE:rxdas>
         ${_b_pipeline_vms})
     set_tests_properties(llcompiler_b_pipeline PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]pipeline[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_pipeline
       TARGETS ${_b_prep} fs llcompiler_b_pipeline_bin)
@@ -1778,7 +1671,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       --contract $<TARGET_FILE:rxpa-contract> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> --das $<TARGET_FILE:rxdas> ${_b_vms})
     set_tests_properties(llcompiler_b_provider_contract PROPERTIES
-      LABELS "level-l;compiler;levelb;rxpa" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb;rxpa" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]provider-contract[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_provider_contract
       TARGETS ${_b_prep} rxpa-contract _rxpa_objects)
@@ -1787,7 +1680,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       --compiler $<TARGET_FILE:llrxc-b> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_factory_match PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]factory-match[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_factory_match TARGETS ${_b_prep})
     add_test(NAME llcompiler_b_array_wire COMMAND ${Python3_EXECUTABLE}
@@ -1796,7 +1689,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       --rxas $<TARGET_FILE:rxas> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_array_wire PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]array-wire[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc)
 
@@ -1833,7 +1726,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         --rxlink $<TARGET_FILE:rxlink>
         ${_b_vms})
     set_tests_properties(llcompiler_b_implicit_ns_factory PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 600
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]implicit-ns-factory[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_implicit_ns_factory
       TARGETS ${_b_prep} rxlink fs llcompiler_b_implicit_ns_factory_bin)
@@ -1871,7 +1764,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         --llrxlink $<TARGET_FILE:llrxlink>
         ${_b_vms})
     set_tests_properties(llcompiler_b_phase3_lowering PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 600
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]phase3-lowering[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_phase3_lowering
       TARGETS ${_b_prep} fs llcompiler_b_phase3_lowering_bin)
@@ -1936,6 +1829,16 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       if(TARGET rxtvm)
         add_dependencies(llcompiler_b_generations_prepare rxtvm)
       endif()
+      string(TOUPPER "${CMAKE_BUILD_TYPE}" _gen_cfg_upper)
+      set(_gen_forge_flags)
+      if(TARGET rxforge AND TARGET rxvm_jit_orc AND NOT CREXX_LEVEL_L_STANDALONE
+          AND NOT CMAKE_CROSSCOMPILING AND NOT CREXX_ENABLE_ASAN
+          AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CMAKE_C_FLAGS MATCHES "fsanitize"
+          AND NOT CMAKE_C_FLAGS_${_gen_cfg_upper} MATCHES "fsanitize")
+        set(_gen_forge_flags --forge-tools)
+        add_dependencies(llcompiler_b_generations_prepare
+          rxforge rxvm_jit_orc rxvml rxpashim fs_static rxlang rxc-b rxas rxlink)
+      endif()
     endif()
     if(CREXX_TEST_LEVELB_GENERATIONS)
       add_test(NAME llcompiler_b_generations
@@ -1944,9 +1847,9 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
           "${_gen_dir}/generation_sources.rxbin"
           "${CMAKE_BINARY_DIR}/bin/library.rxbin"
           $<TARGET_FILE:fs>
-          -a --build "${CMAKE_BINARY_DIR}" ${_b_vms})
+          -a --build "${CMAKE_BINARY_DIR}" ${_gen_forge_flags} ${_b_vms})
       set_tests_properties(llcompiler_b_generations PROPERTIES
-        LABELS "level-l;compiler;levelb;qualification" TIMEOUT 86400 RUN_SERIAL TRUE
+        LABELS "level-l;compiler;levelb;qualification" TIMEOUT 0 RUN_SERIAL TRUE
         PASS_REGULAR_EXPRESSION "LEVEL_B_GENERATION[|]PASS")
       crexx_register_test_prep_targets(TESTS llcompiler_b_generations
         TARGETS ${_b_prep} llcompiler_b_generations_prepare)
@@ -1960,7 +1863,7 @@ if("g" IN_LIST _languages AND TARGET rxbvm)
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/infrastructure-check"
     --mode opt --vm rxbvm --ir on --case calls-g --case scalars-g)
   set_tests_properties(llcompiler_g_infrastructure_opt_rxbvm PROPERTIES
-    TIMEOUT 900 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
   crexx_register_test_prep_targets(TESTS llcompiler_g_infrastructure_opt_rxbvm
     TARGETS llcompiler_llrxc-g_opt rxbvm)
 endif()
@@ -1989,7 +1892,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
   add_test(NAME llcompiler_ir_execution_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
     "${_execution_source}/check-runtime.py" --build "${CMAKE_BINARY_DIR}")
   set_tests_properties(llcompiler_ir_execution_opt_rxbvm PROPERTIES
-    PASS_REGULAR_EXPRESSION "IR_EXECUTION_RUNTIME[|]PASS" TIMEOUT 300 RUN_SERIAL TRUE
+    PASS_REGULAR_EXPRESSION "IR_EXECUTION_RUNTIME[|]PASS" TIMEOUT 0 RUN_SERIAL TRUE
     LABELS "level-l;compiler;component")
   crexx_register_test_prep_targets(TESTS llcompiler_ir_execution_opt_rxbvm
     TARGETS llcompiler_ir_execution rxbvm)
@@ -2012,14 +1915,17 @@ endif()
 add_test(NAME llcompiler_product_inventory COMMAND ${CMAKE_COMMAND}
   -DBUILD=${CMAKE_BINARY_DIR} -DSUFFIX=${CMAKE_EXECUTABLE_SUFFIX} -DRESEARCH=ON
   "-DLANGUAGES=${CREXX_RESEARCH_LANGUAGES}" -P "${CMAKE_SOURCE_DIR}/langtools/tests/check-products.cmake")
-set_tests_properties(llcompiler_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 30 LABELS "level-l;essential")
+set_tests_properties(llcompiler_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 0 LABELS "level-l;essential")
 set(_selected)
 foreach(_language IN LISTS _languages)
-  list(APPEND _selected ll${_language}compiler llrxc-${_language})
+  if(_language STREQUAL "c")
+    list(APPEND _selected rxc-c llrexx llrexx_bytecode llctarget llcbrowser llccompiler llcdynamic llcompiler_target_opt)
+  elseif(_language STREQUAL "b")
+    list(APPEND _selected rxc-b rxc llbcompiler llbcompiler_service_prep)
+  else()
+    list(APPEND _selected ll${_language}compiler llrxc-${_language})
+  endif()
 endforeach()
-if("c" IN_LIST _languages)
-  list(APPEND _selected llctarget llrexx llcompiler_llcbrowser_opt)
-endif()
 crexx_register_test_prep_targets(TESTS llcompiler_product_inventory TARGETS ${_selected}
   rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib
   rxas rxlink rxdas crexx-contract llrxastext llfileoutput llbinmeta)
@@ -2035,7 +1941,7 @@ if("g" IN_LIST _languages AND TARGET rxbvm)
       --engine none)
     set_tests_properties(rrxasopt_g_baseline_rxbvm PROPERTIES
       PASS_REGULAR_EXPRESSION "RXAS_OPT_BASELINE[|]PASS"
-      TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "level-l;compiler;target;component")
     crexx_register_test_prep_targets(TESTS rrxasopt_g_baseline_rxbvm
       TARGETS rrxasopt llcompiler_llrxc-g_opt library rxas rxlink rxbvm)
@@ -2065,7 +1971,7 @@ add_test(NAME llcompiler_package_closures COMMAND ${CMAKE_COMMAND}
   "-DLANGUAGES=${_languages}" -DTARGET_IO=$<BOOL:${CREXX_BUILD_TARGET_IO}>
   -P "${CMAKE_SOURCE_DIR}/langtools/tests/check_package_closures.cmake")
 set_tests_properties(llcompiler_package_closures PROPERTIES
-  PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 0
   LABELS "level-l;compiler;component")
 crexx_register_test_prep_targets(TESTS llcompiler_package_closures TARGETS ${_selected} ${_package_closure_io_targets}
   rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib

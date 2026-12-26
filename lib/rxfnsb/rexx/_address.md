@@ -35,11 +35,30 @@ and append a newline after each input string or array element.
 
 The request/response, binding, standard sandbox, and standard stem class
 attribute order is part of the native VM bridge ABI in `interpreter/rxvml.c`.
-Do not reorder or insert attributes without changing and testing that bridge.
+Keep the declarations in metadata name order, with the extension fields
+last. The C compiler sorts by name and the promoted Level B compiler uses
+declaration order. Both must produce the same slots for existing callers.
+The native trampolines borrow the request and expose the response. During
+command dispatch, copies of the request share the controller's output and
+error endpoints through borrowed byte streams. Every explicit flush reaches
+the endpoint. The dispatcher flushes on return if the provider has not
+flushed or has written more bytes since its last flush. The borrowed streams
+expire when the command returns.
+
+Registration accepts both the fully qualified
+environment type and the older short spelling. It invokes the provider once.
+Stem writeback uses an exposed destination. Pass an `.addressstem` variable
+to `_address_apply_response_stem` or the original `.addressrequest` variable
+to `_address_apply_response_request_stem` so updates reach the caller.
 
 ## Direct processes and borrowed byte streams
 
-`processrun(executable, arguments, ?stdin, ?stdout, ?stderr) -> .int` submits
+An exposed scalar supplies a child environment entry under its external
+alias or, by default, its Rexx name. The override applies to that launch
+only. Only `CREXX` also receives the scalar and stem bindings for command
+anchors. Other process modes require an empty `bindings` vector.
+
+`processrun(executable, arguments, ?stdin, ?stdout, ?stderr, ?working_directory) -> .int` submits
 an exact argv vector through ADDRESS's existing child-process and byte-channel
 provider. An empty vector has no arguments; it does not reparse the executable
 as command text. Normal completion returns the child exit status, including
@@ -47,6 +66,44 @@ nonzero status. Omitted redirect objects inherit OS streams. Paths/argv cannot
 contain NUL; the shared provider refuses them before launch. Launch, resource,
 cancel and channel failures raise CHANNEL_ERROR after controller cleanup.
 No shell parsing or routine-result stdout capture is introduced.
+
+### Child working directory
+
+Omitting the last argument inherits the active logical directory, falling
+back to the host directory. Supply a path to change only the launched
+child's directory. Prefer absolute paths, especially on workers with a
+logical directory of their own. For example, with `import _rxsysb` and
+an existing `work` directory, this runs a tool with inherited streams.
+
+```rexx
+args = .string[]
+args[1] = "chapter.tex"
+status = _rxsysb..processrun("xelatex", args, , , , work)
+```
+
+The same setting is available through the normalized sandbox key
+`WORKING_DIRECTORY` for `CREXX run`, `PATH`, `SYSTEM`, `COMMAND`, `CMD`
+and `SHELL`. Where the frontend supports the `SANDBOX` clause, use it
+with the command.
+
+```rexx
+box = .standardaddresssandbox()
+call box.set("WORKING_DIRECTORY", work)
+address crexx "run :argv[]" sandbox box
+```
+
+The `addressrequest` methods `set_working_directory(path)`,
+`get_working_directory()`, `has_working_directory()` and
+`clear_working_directory()` use that same key in the owned or borrowed
+sandbox. Clearing restores inheritance. Only the key is normalized.
+The path retains its spaces and case. The setting does not change what
+the `CREXX pwd` builtin reports for the calling worker.
+
+An explicitly empty path, an embedded NUL, a missing directory or a file
+in place of a directory fails the launch. Direct calls raise `CHANNEL_ERROR`.
+ADDRESS returns a `FAILURE` response with a nonzero return code and a
+diagnostic. The controller releases its child and stream handles before
+returning or propagating the signal.
 
 `addressbytestream` implements `input_snapshot() -> .binary`,
 `append_bytes(bytes: .binary)` and `finish()`. The factories
@@ -119,4 +176,6 @@ typed cursors, normalization, drop/iteration, request/response objects,
 sandbox/stem/scalar writeback, exact binary input, function requests, environment selection,
 unknown-environment responses, and signal errors. The existing
 `ts_address.crexx`, `ts_address_crexx.crexx`, compiler ADDRESS cases, and native
-host callback tests cover execution integration.
+host callback tests cover execution integration. The driver test
+`crexx_process_runtime` checks overlapping launches, directory inheritance,
+failure and recovery on the same VM.

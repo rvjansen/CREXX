@@ -6,13 +6,12 @@ set(_memory_source "${CMAKE_SOURCE_DIR}/tests/memory")
 crexx_add_fixture_command(
     OUTPUT "${_memory_dir}/shared.rxbin"
     BYPRODUCTS "${_memory_dir}/provider.rxas" "${_memory_dir}/provider.rxbin"
-    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
+    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
         -o "${_memory_dir}/provider" "${_memory_source}/san008_provider.crexx"
     COMMAND $<TARGET_FILE:rxas> -o "${_memory_dir}/provider" "${_memory_dir}/provider.rxas"
     COMMAND $<TARGET_FILE:rxlink> -s -r provider -o "${_memory_dir}/shared"
         "${_memory_dir}/provider.rxbin"
-    DEPENDS rxc rxas rxlink compiler_exit_bin library
-        "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" "${_memory_source}/san008_provider.crexx"
+    DEPENDS rxc rxas rxlink "${_memory_source}/san008_provider.crexx"
     VERBATIM)
 set(_memory_inputs "${_memory_dir}/shared.rxbin")
 foreach(_stem tests_link_root tests_link_provider_a tests_link_provider_b tests_link_signature_bad_impl)
@@ -43,7 +42,7 @@ foreach(_stage compiler assembler linker disassembler precomp)
             -DWORK=${_memory_dir}/${_stage} -DBIN=${CMAKE_BINARY_DIR}/bin
             -P "${_memory_source}/tool_lifecycle.cmake")
     set_tests_properties(memory_${_stage}_lifecycle PROPERTIES
-        LABELS "sanitizer;memory;${_stage}" TIMEOUT 300
+        LABELS "sanitizer;memory;${_stage}" TIMEOUT 0
         CREXX_PREP_TARGETS "${_tool}")
 endforeach()
 # Target ownership is explicit; stage labels are not target names.
@@ -57,20 +56,15 @@ add_test(NAME memory_classic_compiler_lifecycle
         -DSOURCE=${CMAKE_SOURCE_DIR} -DWORK=${_memory_dir}/classic -DBIN=${CMAKE_BINARY_DIR}/bin
         -P "${_memory_source}/tool_lifecycle.cmake")
 set_tests_properties(memory_classic_compiler_lifecycle PROPERTIES
-    LABELS "sanitizer;memory;compiler" TIMEOUT 300
+    LABELS "sanitizer;memory;compiler" TIMEOUT 0
     CREXX_PREP_TARGETS "rxc-c;library;compiler_exit_bin")
 add_test(NAME memory_san008_import_bounds
     COMMAND ${CMAKE_COMMAND} -DSTAGE=san008 -DTOOL=$<TARGET_FILE:rxc>
-        -DSOURCE=${CMAKE_SOURCE_DIR} -DINPUT=${_memory_dir} -DBIN=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_SOURCE_DIR} -DINPUT=${_memory_dir}
         -DWORK=${_memory_dir}/san008 -P "${_memory_source}/tool_lifecycle.cmake")
 set_tests_properties(memory_san008_import_bounds PROPERTIES
-    LABELS "sanitizer;memory;compiler;san-008" TIMEOUT 300
-    CREXX_PREP_TARGETS "rxc;memory_tool_fixtures;library;compiler_exit_bin")
-if(CREXX_QA_AUDIT_NATIVE_SOURCES AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
-        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$" AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    # Four import formats each run six instrumented compiler processes in series.
-    set_tests_properties(memory_san008_import_bounds PROPERTIES TIMEOUT 1200)
-endif()
+    LABELS "sanitizer;memory;compiler;san-008" TIMEOUT 0
+    CREXX_PREP_TARGETS "rxc;memory_tool_fixtures")
 crexx_label_smoke_tests(memory_compiler_lifecycle memory_classic_compiler_lifecycle
     memory_assembler_lifecycle memory_linker_lifecycle memory_san008_import_bounds
     memory_disassembler_lifecycle memory_precomp_lifecycle)

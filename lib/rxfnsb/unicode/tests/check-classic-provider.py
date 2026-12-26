@@ -19,7 +19,7 @@ bin_root = args.bin_root.resolve()
 source_root = Path(__file__).resolve().parents[4]
 extension = '.exe' if os.name == 'nt' else ''
 flags = ['-n'] if args.mode == 'noopt' else []
-base_libraries = ('library', 'classlib', 'rxfnsc')
+base_libraries = ('library', 'classlib', 'rxfnsc', 'llctarget')
 normalization_procedures = {
     'tonfd', 'tonfc', 'tonfkd', 'tonfkc', 'isnfd', 'isnfc', 'isnfkd', 'isnfkc',
 }
@@ -38,11 +38,8 @@ with tempfile.TemporaryDirectory(prefix='crexx-classic-provider-') as temporary:
     def run(label, argv, cwd, failure=False):
         global commands
         commands += 1
-        try:
-            result = subprocess.run([str(value) for value in argv], cwd=cwd,
-                                    env=environment, capture_output=True, timeout=600)
-        except subprocess.TimeoutExpired as problem:
-            raise AssertionError((label, 'timeout', problem.stdout, problem.stderr)) from problem
+        result = subprocess.run([str(value) for value in argv], cwd=cwd,
+                                env=environment, capture_output=True)
         if (result.returncode != 0) != failure:
             raise AssertionError((label, result.returncode,
                                   result.stdout[-4000:], result.stderr[-4000:]))

@@ -74,7 +74,8 @@ crexx_add_tool_command(
         COMMAND $<TARGET_FILE:rxas> -o ${RXPP_FORTRAN_ROOT}/fortran_embedded
                 ${RXPP_FORTRAN_SERVICE_RXAS}
         DEPENDS rxlang rxlanglib rxc rxas
-                rxfnsl
+                rxfnsl library compiler_exit_bin
+                "${RXFNSB_RXBIN}" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
                 ${CMAKE_SOURCE_DIR}/examples/fortran_iv/grammar/fortran4.levell
                 ${CMAKE_CURRENT_SOURCE_DIR}/fortran_embedded.crexx
                 ${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake
@@ -203,6 +204,8 @@ configure_linker_for_static_lib(rxpp fs)
 configure_linker_for_static_lib(rxpp _platform
         PROVIDER_ID rxplatform)
 configure_linker_for_static_lib(rxpp cstream)
+configure_linker_for_static_lib(rxpp id)
+configure_linker_for_static_lib(rxpp _keyaccess)
 
 # Runtime libraries required by the packaged executable.
 #
@@ -222,23 +225,23 @@ add_dependencies(rxpp
         fs
         fs_static
         _platform
-        _platform_static)
+        _platform_static
+        id
+        id_static
+        _keyaccess
+        _keyaccess_static)
 
 add_dependencies(rxpp
         rxpp_support_files)
 
 if (ENABLE_PARSER_MODE)
-        configure_file(
-                ${CMAKE_CURRENT_SOURCE_DIR}/rxpp_sh_config.h.in
-                ${CMAKE_CURRENT_BINARY_DIR}/rxpp_sh_config.h
-                @ONLY)
         add_executable(rxpp_sh rxpp_sh.c)
         set_target_properties(rxpp_sh PROPERTIES OUTPUT_NAME "rxpp-sh")
-        target_compile_definitions(rxpp_sh PRIVATE ENABLE_PARSER_MODE)
+        target_compile_definitions(rxpp_sh PRIVATE ENABLE_PARSER_MODE
+                RXPP_SH_TOOL_NAME="$<TARGET_FILE_NAME:rxpp>")
         target_include_directories(rxpp_sh PRIVATE
                 ${CMAKE_SOURCE_DIR}/compiler
                 ${CMAKE_BINARY_DIR}/compiler
-                ${CMAKE_CURRENT_BINARY_DIR}
                 ${CMAKE_SOURCE_DIR}/platform
                 ${CMAKE_SOURCE_DIR}/third_party/utf8)
         target_link_libraries(rxpp_sh PRIVATE rxclib)

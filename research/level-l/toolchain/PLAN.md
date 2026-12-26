@@ -226,6 +226,23 @@ context-dependent conversions. A physical register number or the contents of
 a recycled frame alone do not require an instruction. Keep observable reads,
 binding changes, real signal effects and lifetime boundaries.
 
+## First use of the Level L graph index
+
+**GRAPH-AC01 — first query.** A valid indexed query on a fresh frozen graph
+must return the same result as after a status check. For the handwritten
+constant, action, store and return graph, the successor of operation 2 is
+operation 3. The entry block is first in reverse postorder. Invalid IDs,
+expired or replaced owners and exhausted budgets must still fail with the
+existing diagnostics. Construction stays lazy and its charges remain unchanged.
+
+**GRAPH-STEP01 — locally qualified, GRAPH-AC01.** Require the index before reading
+any bound passed by value, including array counts. Share the range check and
+preserve the public checked entry point. No new traversal, analysis, state,
+ISA or proof rule is needed. Exercise independent first queries and failure
+paths in the maintained graph checks on both full VMs and check a consumer
+of the installed analysis package. The normal developer and hosted publication
+gates apply.
+
 ## RXFORGE Stage 2B — Level B procedure size
 
 Five procedures exceeded the native admission limits across three of the
@@ -416,6 +433,9 @@ Adrian approved the four-phase optimisation and evidence-gate plan below, requir
 4. **R1OPT-PHASE4** (`R1OPT-AC05`, **done; Release verdict approved 14 December 2026**): Executed evidence-gated PoCs `4A..4F`:
    - **Promoted `4A` (bottom-up Tarjan SCC call-DAG `RXI1` splicing & zero-round-trip `rrxas`)**: Extended [`llrxi1splice.crexx`](../../../lib/rxfnsl/rxas/llrxi1splice.crexx), [`llrxi1capsule.crexx`](../../../lib/rxfnsl/rxas/llrxi1capsule.crexx) (rejecting frame-bound `linkarg` `296`/`297` with `REJECT_REFLECT`), [`llrxgraph.crexx`](../../../lib/rxfnsl/rxas/llrxgraph.crexx) (`bind_components`), and [`rrxasassemble.crexx`](lib/rxfnsl/target/io/rrxasassemble.crexx) so `llrxlink` splices intra-module and cross-module `RXI1` capsules in $O(V + E)$ Tarjan SCC topological order with in-memory re-sealing (`W7`, `W8a`, `W8b` in `ts_llrxi1`), while `rrxas --opt-level 1/2` runs intra-procedural `optimize_components` directly on bound `(modules, pools, graph)` without intermediate RXBIN round-trips.
    - **Promoted `4B` (`llrxlink --gc-procs` / `GC PROCS` closed-world RTA dead-procedure, stub & empty-module GC)**: Added $O(P + I)$ Rapid Type Analysis reachability, jump-table (`openhash`/`acph`) target scanning & relocation, `KEEP EXPORT` preservation, paired `META_REG`/`META_CONST`/`META_CLEAR` scope-boundary pruning, and reflection-opcode conservative bailout in [`llrxlink.crexx`](../../../lib/rxfnsl/rxas/llrxlink.crexx) and [`llrxlink-cli.crexx`](../../../langtools/rxlink/llrxlink-cli.crexx) (`ts_llrxlink`, `check_llrxlink_parity`).
+   - **4B.1 (implemented, hosted verification open, R1OPT-AC05)**. Preserve the native provider requirement of a reachable indirect factory through procedure GC and subsequent linking. The C compiler emits the concrete callable and provider beside the caller without an implements edge. Use the existing index and work list to retain possible native targets only when the corresponding factory query becomes live. Preserve ordinary dead-provider pruning, the RXBIN format and the public compiler. Check a handwritten factory witness, an unrelated dead provider, a second link and the relocated packaged native consumer. Verify the affected hosts through development snapshot QA. No change to bootstrap selection or release authority.
+   - **4B.2 (implemented, hosted verification open, R1OPT-AC05)**. A reachable sealed task must retain the runtime support callables resolved by name by the executor. Follow the existing RXTB kind and graph references through the linker work list. Retain only the required support for live bindings and leave unrelated procedures eligible for pruning. Keep the executor and task ABI unchanged. Compare a reduced task with and without procedure GC, test live and unused roots against an independent expectation, and run the packaged native consumer through shutdown on the affected platforms.
+   - **4B.3 (implemented, hosted verification open, R1OPT-AC05)**. A late-bound native factory can call methods of an object passed to it without a Rexx call site. Follow the live external factory signature to the affected object type and retain the corresponding dispatch targets. Avoid a whole-image exemption and provider-specific lists. Check a handwritten case with an otherwise unreferenced method and unrelated dead target. Compare a packaged program with the optional provider absent, incompatible and present on the local backend and development snapshot hosts.
    - **Promoted `4C` (intra-block `attrlink` window coalescing `4C-1` + header-dominated natural-loop read-only `attrlink`+`blen` `LICM` `4C-2`)**: Binary census dropped `resolvemethod`, `getattrs` and standalone `blen` hoisting as near-zero incidence in `llrxc-b` code; promoted $O(I)$ single-block `pure_link_tmp` window coalescing and header-dominated single-exit read-only `attrlink`+`blen` loop hoisting with exit-block `unlink` emission and `P_LINK[(k-1)&7]` `rxforge` SSA preservation in [`llrxi1splice.crexx`](../../../lib/rxfnsl/rxas/llrxi1splice.crexx) (`W9a`, `W9b` multi-packet + 0-trip, `W9c` mutation guard in `ts_llrxi1`).
    - **Dropped `4D` (`RXG8` single-implementor devirtualisation) and `4E` (24-byte `RXS1` cross-module call summaries) on census evidence**: Closed-world toolchain binaries contain only `0..3` cold CHA (`2..7` RTA) monomorphic `dcall` sites (`< 0.1%` impact), and post-Phase-3 residual killed-arg EBB reloads after non-inlined calls fall below `0.5%` (`< 2%` gate).
    - **Promoted `4F` (15-class move-biased coalescing, `bctp` backedge fusion, `append`/`sappend`, and read-only inline `assembler` `formalborrow` + single-pass `readarg`)**: Repaired synthetic flag-bit `1024` loop-backedge liveness masking and non-integer `kill_m` facets in [`llrxi1splice.crexx`](../../../lib/rxfnsl/rxas/llrxi1splice.crexx), added 15-class `rxforge`-SSA-preserving move-biased linear-scan coalescing, `inc rX; br L -> bctp L, rX` (`W6a`) and `concat/sconcat -> append/sappend` (`W6b`), cell-mode post-splice constant/flag folding, and Level B read-only inline `assembler` formal-borrow unpinning + single-pass constant-default `readarg` + `+1` `advance` counted-loop lowering (`check_phase3_lowering`).
