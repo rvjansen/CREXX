@@ -11,3 +11,6 @@ compiler/tests/rexx_src/levelc_bif_sourceline_crlf.rexx -text -whitespace
 
 # crexx-contract emits LF bytes. Keep parity fixtures identical on Windows.
 contract/tests/**/*.rxcontract.json text eol=lf
+
+# classify crexx source as Rexx
+*.crexx linguist-language=REXX
