@@ -168,6 +168,20 @@ hidden:
     return()
 endif()
 
+# #760 requires a real stdout file descriptor during compilation. Exercise
+# the same clean build with progress beside the source and in its parent.
+file(COPY "${SOURCE_ROOT}/explicit_header.crexx" DESTINATION "${WORK_ROOT}/logs")
+execute_process(COMMAND "${CREXX}" --program inside explicit_header.crexx
+        WORKING_DIRECTORY "${WORK_ROOT}/logs" OUTPUT_FILE "${WORK_ROOT}/logs/build.log"
+        COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CREXX}" --program outside explicit_header.crexx
+        WORKING_DIRECTORY "${WORK_ROOT}/logs" OUTPUT_FILE "${WORK_ROOT}/build.log"
+        COMMAND_ERROR_IS_FATAL ANY)
+run_checked("local log program" "${RXVME}" "${WORK_ROOT}/logs/inside.rxbin")
+require_text("local log program" "${last_output}" "EXPLICIT")
+run_checked("parent log program" "${RXVME}" "${WORK_ROOT}/logs/outside.rxbin")
+require_text("parent log program" "${last_output}" "EXPLICIT")
+
 set(alpha "${WORK_ROOT}/source/projectalpha.crexx")
 set(beta "${WORK_ROOT}/source/projectbeta.crexx")
 set(provider "${WORK_ROOT}/source/autoloaddep.crexx")
@@ -299,7 +313,7 @@ if(UNIX)
     file(MAKE_DIRECTORY "${copy_prefix}/bin")
     file(GLOB copy_inputs "${tool_bin}/*.rxbin" "${tool_bin}/*.rxplugin"
             "${tool_bin}/*.dylib" "${tool_bin}/*.so")
-    file(COPY ${copy_inputs} "${CREXX}" "${tool_bin}/rxas" "${tool_bin}/rxlink"
+    file(COPY ${copy_inputs} "${CREXX}" "${tool_bin}/rxc-b" "${tool_bin}/rxas" "${tool_bin}/rxlink"
             DESTINATION "${copy_prefix}/bin")
     file(COPY_FILE "${tool_bin}/rxc" "${copy_prefix}/bin/rxc.real")
     file(WRITE "${copy_prefix}/bin/rxc" [=[#!/bin/sh
@@ -444,6 +458,8 @@ set(provider_stem "${WORK_ROOT}/output/packaged_provider")
 set(consumer_stem "${WORK_ROOT}/output/autoload_program")
 run_checked("packaged provider library"
         "${CREXX}" --library "${provider_stem}" "${provider}" --jobs 2)
+# Source imports take precedence. Test autoload with the packaged provider alone.
+file(REMOVE "${provider}")
 run_checked("autoload consumer program"
         "${CREXX}" --program "${consumer_stem}" "${consumer}" --jobs 2
         -i "${WORK_ROOT}/output")
