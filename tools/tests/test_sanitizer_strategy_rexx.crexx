@@ -62,7 +62,7 @@ make_panel_json: procedure = .string
   llvm_s = '18'
   if is_cnt = 1 then llvm_s = ''
   prep_s = 'external-ordinary-fixtures'
-  if is_cnt = 1 then prep_s = 'external-bootstrap'
+  if override_kind == 'no_fixtures' then prep_s = 'external-bootstrap'
   objs_n = 10
   if override_kind == 'objs0' then objs_n = 0
   prods_j = '[]'
@@ -127,6 +127,21 @@ main: procedure = .int
   /* 2. Dispatch vs runtime panels, complete coverage, and combined daily/VM receipts */
   p_cnt = .string[]; p_rt = .string[]; p_comp = .string[]
   call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, p_comp
+  /* The C compiler and editor adapters have distinct CMake guards. Missing
+   * configuration must keep the full inventory for strict validation. */
+  mainline = .string[]; legacy = .string[]
+  call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, mainline, 'OFF', 'OFF'
+  call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, legacy, 'ON', 'OFF'
+  if mainline[0] + 10 <> legacy[0] | legacy[0] + 9 <> p_comp[0] | ,
+     qa_common..array_contains(mainline, 'memory_compiler_lifecycle') = 0 | ,
+     qa_common..array_contains(mainline, 'test_rxas_05_boot_diagnostics') = 0 | ,
+     qa_common..array_contains(mainline, 'compiler_contract_builder') = 1 | ,
+     qa_common..array_contains(legacy, 'compiler_contract_builder') = 0 | ,
+     qa_common..array_contains(legacy, 'test_rxas_01_init') = 1 | ,
+     qa_common..array_contains(p_comp, 'test_rxas_01_init') = 0 then do
+    call qa_common..write_stderr 'FAIL optional compiler and parser panel membership'
+    return 1
+  end
   if p_cnt[0] <> 2 | p_cnt[1] \== 'rxvm_dispatch_coverage' | p_cnt[2] \== 'sanitizer_fixture_integrity' then do
     call qa_common..write_stderr 'FAIL rxvm-counts panel membership'
     return 1
@@ -192,6 +207,11 @@ main: procedure = .int
   end
 
   /* 3. Mixed hosts, stale providers, missing cases, and hidden rebuilds must fail */
+  bare_cnt = .rxjson..jsondocument(make_panel_json('rxvm-counts', p_cnt, 'no_fixtures'))
+  if sanitizer_policy..combined_vm(pdoc, mem_t, bare_cnt, rt_doc, rec_j, err) = 0 then do
+    call qa_common..write_stderr 'FAIL dispatch panel without ordinary fixtures'
+    return 1
+  end
   bads = .string[]
   bads[1] = 'pop'; bads[2] = 'dec_exec'; bads[3] = 'incomplete'; bads[4] = 'host'
   bads[5] = 'deps'; bads[6] = 'src'; bads[7] = 'prov'; bads[8] = 'prof_on'

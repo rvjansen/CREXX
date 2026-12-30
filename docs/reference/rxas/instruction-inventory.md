@@ -4,9 +4,7 @@ This inventory indexes every source-accepted `RXAS 1.0` (`RXBIN 008`) instructio
 Every source-accepted mnemonic from `rxas -i` and `binutils/include/rxops.h`
 appears exactly once with its primary section.
 
-- Documented unique mnemonics: 333
-- Documented opcode/form rows: 527
-- Source-accepted `rxas -i` inventory: 333 mnemonics and 527 opcode/form rows (530 total ISA opcodes minus internal `INULL`, `INTERRUPT`, and `IUNKNOWN`).
+- Source-accepted `rxas -i` inventory: `binutils/include/rxops.h` (544 total ISA opcodes `0x0000..0x021f` minus internal `INULL`, `INTERRUPT`, and `IUNKNOWN` = 541 public opcodes), with all 22 `XTOY` conversions unified on their two-operand whole-register-killing `"RR"` form (1-operand `FMT_R` `XTOY` retired in `UOR-01`).
 
 ## Section Counts
 
@@ -219,7 +217,7 @@ appears exactly once with its primary section.
 | `isub` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#isub) |
 | `itob` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itob) |
 | `itod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#itod) |
-| `itof` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itof) |
+| `itof` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itof) |
 | `itos` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itos) |
 | `ixor` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ixor) |
 | `jumpb` | 1 | [Program Control And Calls](instructions/01-program-control.md#jumpb) |
@@ -346,7 +344,7 @@ appears exactly once with its primary section.
 | `stobin` | 1 | [Binary Memory](instructions/07-binary-memory.md#stobin) |
 | `stod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#stod) |
 | `stof` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stof) |
-| `stoi` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#stoi) |
+| `stoi` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stoi) |
 | `strchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strchar) |
 | `strlen` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strlen) |
 | `strlower` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strlower) |

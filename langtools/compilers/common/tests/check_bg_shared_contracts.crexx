@@ -995,6 +995,37 @@ main: procedure = .int expose checks failures
   call expect_compile_reject 'b_append', rxcb, bindir, run_root, with_options('levelb', '', 'a = .int[]; append a with 1' || nl), 'level b', ''
 
   /* -------------------------------------------------------------------------
+   * 6B. Shared ADDRESS environment selection vs command dispatch across
+   *     rxc-boot, rxc-b (opt & -n), rxc-g (opt & -n), and rxc-g --run.
+   * ------------------------------------------------------------------------- */
+  addr_env_body = ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  out1 = .string[]; out2 = .string[]; err = .string[]' || nl || ,
+    '  address command' || nl || ,
+    '  rc_set1 = rc' || nl || ,
+    '  "echo COMMAND_OK"' || nl || ,
+    '  rc_cmd1 = rc' || nl || ,
+    '  target_env = "crexx"' || nl || ,
+    '  address value target_env' || nl || ,
+    '  rc_set2 = rc' || nl || ,
+    '  address crexx "echo #77" output out1 error err' || nl || ,
+    '  rc = 91' || nl || ,
+    '  address value addressenv().environment_name()' || nl || ,
+    '  rc_keep = rc' || nl || ,
+    '  address crexx "" output out2 error err' || nl || ,
+    '  say rc_set1 || ":" || rc_cmd1 || "|" || rc_set2 || ":" || out1[1] || "|" || rc_keep || "|" || addressenv().environment_name()' || nl || ,
+    '  return 0' || nl
+  addr_env_exp = ,
+    'COMMAND_OK' || nl || ,
+    '0:0|0:#77|91|CREXX' || nl
+  call verify_four_way_positive 'address_env_selection_and_value', 1, '', addr_env_body, addr_env_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  call expect_four_way_reject 'address_bare', 1, 'main: procedure = .int' || nl || '  address' || nl || '  return 0' || nl, 'address', 'requires an environment or command', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'address_value_missing', 1, 'main: procedure = .int' || nl || '  address value' || nl || '  return 0' || nl, 'address', 'requires an expression', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'address_env_redir_no_cmd', 1, 'main: procedure = .int' || nl || '  out = .string[]' || nl || '  address cmd output out' || nl || '  return 0' || nl, 'address', 'requires a command expression', rxcboot, rxcb, rxcg, bindir, run_root
+
+  /* -------------------------------------------------------------------------
    * 7. Shared Import Precedence, Multi-Container Archives, Malformed RXBIN /
    *    Provider Conflicts & Shared CLI Manifests (CC-BG-AC03, CC-BG-AC04)
    * ------------------------------------------------------------------------- */
@@ -1285,14 +1316,14 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
 
     cons_deps = qa_common..join_path(sel_out, 'cons.deps')
     c_sargs = .string[]
-    c_sargs[1] = '--no-exe-import'; c_sargs[2] = '-i'; c_sargs[3] = bindir
+    c_sargs[1] = '--no-exe-import'; c_sargs[2] = '-i'; c_sargs[3] = sel_empty
     c_sargs[4] = '-s'; c_sargs[5] = sel_src
     c_sargs[6] = '--project-dependencies'; c_sargs[7] = cons_deps
     c_sargs[8] = '-o'; c_sargs[9] = qa_common..join_path(sel_out, 'cons'); c_sargs[10] = f_cons
     rc_cs = qa_common..run_tool_capture(sel_tool, c_sargs, cout, cerr)
 
     c_chk = .string[]
-    c_chk[1] = '--no-exe-import'; c_chk[2] = '-i'; c_chk[3] = bindir
+    c_chk[1] = '--no-exe-import'; c_chk[2] = '-i'; c_chk[3] = sel_empty
     c_chk[4] = '-s'; c_chk[5] = sel_src
     c_chk[6] = '--check-project-dependencies'; c_chk[7] = cons_deps; c_chk[8] = f_cons
     /* Unused projectbeta body edit keeps cons current (rc=0). */
@@ -1377,6 +1408,16 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
   if rc_bvp = 0 then rc_bvp = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
   ignored = qa_common..unlink_any(qa_common..join_path(dir_bv, 'bviewns.rxas'))
   call record_check((rc_bvp = 0), 'prep_b_register_view_provider', cout || cerr)
+
+  bv_multi_file = qa_common..join_path(dir_bv_src, 'multi_reg0_bad.crexx')
+  ignored = qa_common..write_text_file(bv_multi_file, ,
+    'options levelb' || nl || ,
+    'badmulti: class' || nl || ,
+    '  iv = .int with register.0.int' || nl || ,
+    '  sv = .string with register.0.string' || nl)
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(dir_bv, 'multi_reg0_bad'); cargs[7] = bv_multi_file
+  rc_bvm = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  call record_check((rc_bvm <> 0 & pos('register.0', lower(cout || cerr)) > 0), 'b_rejects_multi_domain_register0', cout || cerr)
 
   /* Compiled G (opt via -i RXBIN, and -n via -s B source-header scan) exercises both carrier and binbox. */
   bv_use_aot = qa_common..join_path(imp_root, 'use_bview_aot.crexx')

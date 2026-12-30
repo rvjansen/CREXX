@@ -50,7 +50,7 @@ Branch when any selected readable status-flag bit is set on a register value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x012f` | `brflags label,rValue,mask` | Branch to `label` if `(rValue.readable_flags & mask) != 0`. |
+| `0x0121` | `brflags label,rValue,mask` | Branch to `label` if `(rValue.readable_flags & mask) != 0`. |
 
 ### Operands And Semantics
 
@@ -83,19 +83,20 @@ matched:
 
 ## `btof`
 
-Convert an in-place Boolean integer to floating point.
+Convert a Boolean integer register to floating point.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a7` | `btof rValue` | Set the float payload to `0.0` or `1.0`. |
+| `0x01b2` | `btof rResult,rValue` | Convert Boolean `rValue.int` to `rResult.float` (whole-register kill). |
 
 ### Operands And Semantics
 
-Zero in the register's integer payload produces `0.0`; any nonzero value
-produces `1.0`. Only the float payload changes; the integer payload,
-attributes, type metadata, and flags remain intact.
+Zero in `rValue.int` produces `0.0`; any nonzero value produces `1.0`. Reads
+only `rValue.int` (supporting `rResult == rValue`), leaves `rValue` unchanged
+when distinct, and clears all non-float payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 
@@ -109,7 +110,7 @@ This instruction does not signal.
 
 main() .locals=1
     load r0,1
-    btof r0
+    btof r0,r0
     ret
 ```
 
@@ -119,18 +120,20 @@ main() .locals=1
 
 ## `btoi`
 
-Canonicalize an in-place Boolean integer.
+Canonicalize a Boolean integer register.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a6` | `btoi rValue` | Replace any nonzero integer with `1`. |
+| `0x01b1` | `btoi rResult,rValue` | Convert Boolean `rValue.int` to `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-An integer zero remains zero; every nonzero integer becomes one. No other
-payload, attribute, type field, or flag is changed.
+An integer zero remains zero; every nonzero integer becomes one. Reads
+`rValue.int` (supporting `rResult == rValue`), leaves `rValue` unchanged when
+distinct, and clears all non-integer payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 
@@ -144,7 +147,7 @@ This instruction does not signal.
 
 main() .locals=1
     load r0,9
-    btoi r0
+    btoi r0,r0
     ret
 ```
 
@@ -154,19 +157,19 @@ main() .locals=1
 
 ## `btos`
 
-Convert an in-place Boolean integer to its one-character string form.
+Convert a Boolean integer register to its one-character string form.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a8` | `btos rValue` | Set the string payload to `"0"` or `"1"`. |
+| `0x01b3` | `btos rResult,rValue` | Convert Boolean `rValue.int` to `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
-Zero in the integer payload selects `"0"`; nonzero selects `"1"`. The string
-payload is replaced. The integer payload and non-string
-state remain unchanged.
+Zero in `rValue.int` selects `"0"`; nonzero selects `"1"`. Reads `rValue.int`
+(supporting `rResult == rValue`), leaves `rValue` unchanged when distinct, and
+clears all non-string payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -180,7 +183,7 @@ There is no translated VM signal; string allocation failure is fatal.
 
 main() .locals=1
     load r0,1
-    btos r0
+    btos r0,r0
     ret
 ```
 
@@ -423,11 +426,11 @@ Require an integer to lie within an inclusive lower/upper bound.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0121` | `ichkrng rValue,minimum,maximum` | Register value, literal bounds. |
-| `0x0122` | `ichkrng rValue,minimum,rMaximum` | Register value, mixed bounds. |
-| `0x0123` | `ichkrng rValue,rMinimum,rMaximum` | All values in registers. |
-| `0x0124` | `ichkrng value,minimum,rMaximum` | Literal value/minimum, register maximum. |
-| `0x0125` | `ichkrng value,rMinimum,rMaximum` | Literal value, register bounds. |
+| `0x0113` | `ichkrng rValue,minimum,maximum` | Register value, literal bounds. |
+| `0x0114` | `ichkrng rValue,minimum,rMaximum` | Register value, mixed bounds. |
+| `0x0115` | `ichkrng rValue,rMinimum,rMaximum` | All values in registers. |
+| `0x0116` | `ichkrng value,minimum,rMaximum` | Literal value/minimum, register maximum. |
+| `0x0117` | `ichkrng value,rMinimum,rMaximum` | Literal value, register bounds. |
 
 ### Operands And Semantics
 
@@ -611,7 +614,7 @@ Branch when one register integer is greater than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ef` | `igtbr label,rLeft,rRight` | Branch if `rLeft.int > rRight.int`. |
+| `0x00e1` | `igtbr label,rLeft,rRight` | Branch if `rLeft.int > rRight.int`. |
 
 ### Operands And Semantics
 
@@ -723,7 +726,7 @@ Branch when one register integer is less than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f0` | `iltbr label,rLeft,rRight` | Branch if `rLeft.int < rRight.int`. |
+| `0x00e2` | `iltbr label,rLeft,rRight` | Branch if `rLeft.int < rRight.int`. |
 
 ### Operands And Semantics
 
@@ -1131,9 +1134,9 @@ Raise a signed integer base to an integer exponent with checked multiplication.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ec` | `ipow rResult,rBase,rExponent` | Register base and exponent. |
-| `0x00ed` | `ipow rResult,rBase,exponent` | Literal exponent. |
-| `0x00ee` | `ipow rResult,base,rExponent` | Literal base. |
+| `0x00de` | `ipow rResult,rBase,rExponent` | Register base and exponent. |
+| `0x00df` | `ipow rResult,rBase,exponent` | Literal exponent. |
+| `0x00e0` | `ipow rResult,base,rExponent` | Literal base. |
 
 ### Operands And Semantics
 
@@ -1283,18 +1286,19 @@ main() .locals=2
 
 ## `itob`
 
-Canonicalize an integer payload as Boolean in place.
+Canonicalize an integer register as Boolean.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ae` | `itob rValue` | Replace zero with `0`, nonzero with `1`. |
+| `0x01b8` | `itob rResult,rValue` | Convert `rValue.int` to Boolean `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-Only the integer payload is normalized. Other payloads, attributes,
-type metadata, and flags remain unchanged.
+Reads `rValue.int` (supporting `rResult == rValue`), replaces zero with `0` and
+any nonzero integer with `1`, leaves `rValue` unchanged when distinct, and
+clears all non-integer payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -1308,7 +1312,7 @@ This instruction does not signal.
 
 main() .locals=1
     load r0,-3
-    itob r0
+    itob r0,r0
     ret
 ```
 
@@ -1318,22 +1322,21 @@ main() .locals=1
 
 ## `itof`
 
-Convert an integer payload to floating point in the same register or directly
-into a separate destination.
+Convert an integer register to floating point.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ab` | `itof rValue` | Assign `(double)rValue.int` to its float payload. |
-| `0x00c4` | `itof rResult,rValue` | Copy `rValue.int` and its floating-point conversion into `rResult`. |
+| `0x00b6` | `itof rResult,rValue` | Convert `rValue.int` directly to `rResult.float` (whole-register kill). |
 
 ### Operands And Semantics
 
-The in-place form changes only the destination float payload. The two-register
-form copies the source integer payload into the destination and writes its
-floating-point conversion there; the source register is unchanged. Large
-integers can round to the nearest representable host `double`.
+Reads `rValue.int` (supporting `rResult == rValue`), leaves `rValue` unchanged
+when distinct, and performs a whole-register kill on `rResult`, writing only
+its floating-point payload (clearing any prior integer, string, decimal,
+binary, attribute, or flag state). Large integers can round to the nearest
+representable host `double`.
 
 ### Signals
 
@@ -1347,7 +1350,7 @@ This instruction does not report precision loss or signal.
 
 main() .locals=1
     load r0,42
-    itof r0
+    itof r0,r0
     ret
 ```
 
@@ -1357,19 +1360,19 @@ main() .locals=1
 
 ## `itos`
 
-Format an integer payload as a decimal string in the same register.
+Format an integer register as a decimal string.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a9` | `itos rValue` | Replace the string payload with the integer spelling. |
+| `0x01b4` | `itos rResult,rValue` | Format `rValue.int` directly into `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
-Formatting uses the current frame numeric context. The string payload is
-replaced; the integer payload and other value state remain
-unchanged.
+Formatting uses the current frame numeric context. Reads only `rValue.int`
+(supporting `rResult == rValue`), leaves `rValue` unchanged when distinct, and
+clears all non-string payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -1383,7 +1386,7 @@ There is no translated VM signal; allocation failure is fatal.
 
 main() .locals=1
     load r0,-42
-    itos r0
+    itos r0,r0
     ret
 ```
 
@@ -1506,9 +1509,9 @@ Perform loose REXX equality comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0142` | `req rResult,rLeft,rRight` | Compare register strings. |
-| `0x0143` | `req rResult,rLeft,"right"` | Compare register with constant. |
-| `0x0144` | `req rResult,"left",rRight` | Compare constant with register. |
+| `0x0134` | `req rResult,rLeft,rRight` | Compare register strings. |
+| `0x0135` | `req rResult,rLeft,"right"` | Compare register with constant. |
+| `0x0136` | `req rResult,"left",rRight` | Compare constant with register. |
 
 ### Operands And Semantics
 
@@ -1545,9 +1548,9 @@ Perform loose REXX greater-than comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0148` | `rgt rResult,rLeft,rRight` | Register strings. |
-| `0x0149` | `rgt rResult,rLeft,"right"` | Register and constant. |
-| `0x014a` | `rgt rResult,"left",rRight` | Constant and register. |
+| `0x013a` | `rgt rResult,rLeft,rRight` | Register strings. |
+| `0x013b` | `rgt rResult,rLeft,"right"` | Register and constant. |
+| `0x013c` | `rgt rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1583,9 +1586,9 @@ Perform loose REXX greater-than-or-equal comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x014b` | `rgte rResult,rLeft,rRight` | Register strings. |
-| `0x014c` | `rgte rResult,rLeft,"right"` | Register and constant. |
-| `0x014d` | `rgte rResult,"left",rRight` | Constant and register. |
+| `0x013d` | `rgte rResult,rLeft,rRight` | Register strings. |
+| `0x013e` | `rgte rResult,rLeft,"right"` | Register and constant. |
+| `0x013f` | `rgte rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1621,9 +1624,9 @@ Perform loose REXX less-than comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x014e` | `rlt rResult,rLeft,rRight` | Register strings. |
-| `0x014f` | `rlt rResult,rLeft,"right"` | Register and constant. |
-| `0x0150` | `rlt rResult,"left",rRight` | Constant and register. |
+| `0x0140` | `rlt rResult,rLeft,rRight` | Register strings. |
+| `0x0141` | `rlt rResult,rLeft,"right"` | Register and constant. |
+| `0x0142` | `rlt rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1659,9 +1662,9 @@ Perform loose REXX less-than-or-equal comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0151` | `rlte rResult,rLeft,rRight` | Register strings. |
-| `0x0152` | `rlte rResult,rLeft,"right"` | Register and constant. |
-| `0x0153` | `rlte rResult,"left",rRight` | Constant and register. |
+| `0x0143` | `rlte rResult,rLeft,rRight` | Register strings. |
+| `0x0144` | `rlte rResult,rLeft,"right"` | Register and constant. |
+| `0x0145` | `rlte rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1697,9 +1700,9 @@ Perform loose REXX inequality comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0145` | `rne rResult,rLeft,rRight` | Compare register strings. |
-| `0x0146` | `rne rResult,rLeft,"right"` | Register and constant. |
-| `0x0147` | `rne rResult,"left",rRight` | Constant and register. |
+| `0x0137` | `rne rResult,rLeft,rRight` | Compare register strings. |
+| `0x0138` | `rne rResult,rLeft,"right"` | Register and constant. |
+| `0x0139` | `rne rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 

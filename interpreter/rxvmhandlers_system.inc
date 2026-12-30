@@ -52,8 +52,9 @@ RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
 RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - FREADCDPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         {
+            FILE *stream = (FILE *)(uintptr_t)op2R->int_value;
+            rxvm_release_non_string_payloads(op1R);
             RXVM_UTF8_ONLY(
-            int codepoint;
             int first_byte;
             int next_byte;
             int invalid = 0;
@@ -62,9 +63,8 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
             prep_string_buffer(op1R, 4);
 
             /* Read the first byte - determines length */
-            first_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+            first_byte = platform_text_getc(stream);
             if (first_byte == EOF) {
-                op1R->int_value = -1;
                 rxvm_value_set_string_length_known(op1R, 0u);
                 op1R->string_chars = 0;
                 string_cache_reset(op1R);
@@ -84,17 +84,17 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
                 }
 
                 if (op1R->string_length > 1) {
-                    next_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+                    next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
                     else op1R->string_value[1] = (char)next_byte;
                 }
                 if (op1R->string_length > 2) {
-                    next_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+                    next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
                     else op1R->string_value[2] = (char)next_byte;
                 }
                 if (op1R->string_length > 3) {
-                    next_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+                    next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
                     else op1R->string_value[3] = (char)next_byte;
                 }
@@ -102,8 +102,6 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
                 if (invalid || validate_utf8_bytes(op1R->string_value, op1R->string_length, &chars) != 0) {
                     SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 codepoint in text file read");
                 } else {
-                    utf8codepoint(op1R->string_value, &codepoint);
-                    op1R->int_value = codepoint;
                     rxvm_value_set_string_chars_known(op1R, chars);
                     string_cache_reset(op1R);
                     if (chars == op1R->string_length)
@@ -114,14 +112,12 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
             )
             RXVM_BYTE_ONLY(
             {
-                int byte = fgetc( (FILE*)(uintptr_t)op2R->int_value );
+                int byte = fgetc(stream);
                 if (byte == EOF) {
-                    op1R->int_value = -1;
                     op1R->string_length = 0;
                 } else {
                     prep_string_buffer(op1R, 1);
-                    op1R->int_value = (unsigned char)byte;
-                    op1R->string_value[0] = op1R->int_value;
+                    op1R->string_value[0] = (char)(unsigned char)byte;
                     op1R->string_length = 1;
                 }
             }
@@ -1169,22 +1165,236 @@ RXVM_HANDLER(SOCKCONNECTTLS_REG_REG_REG, VM_ADVANCE(3);
 
 
 RXVM_HANDLER(ITOF_REG_REG, VM_ADVANCE(2);
-            REG_OP(1)->int_value = REG_OP(2)->int_value;
-            REG_OP(1)->float_value = (double)REG_OP(2)->int_value;
+            {
+                double fv = (double)REG_OP(2)->int_value;
+                value_zero(REG_OP(1));
+                REG_OP(1)->float_value = fv;
+            }
             DISPATCH;
 
 
 )
 
 RXVM_HANDLER(STOI_REG_REG, VM_ADVANCE(2);
-            if (string2integer(&REG_OP(1)->int_value,
-                               REG_OP(2)->string_value,
-                               REG_OP(2)->string_length)) {
-                SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+            {
+                rxinteger iv = 0;
+                if (string2integer(&iv,
+                                   REG_OP(2)->string_value,
+                                   REG_OP(2)->string_length)) {
+                    SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                } else {
+                    value_zero(REG_OP(1));
+                    REG_OP(1)->int_value = iv;
+                }
             }
             DISPATCH;
 
 
+)
+
+RXVM_HANDLER(BTOI_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->int_value ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(BTOF_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = REG_OP(2)->int_value ? 1.0 : 0.0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->float_value = fv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(BTOS_REG_REG, VM_ADVANCE(2);
+            {
+                int b = REG_OP(2)->int_value != 0;
+                value_zero(REG_OP(1));
+                set_null_string(REG_OP(1), b ? "1" : "0");
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(ITOS_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->int_value;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+                int_to_string(&(current_frame->num_context), work1, REG_OP(1));
+                REG_OP(1)->int_value = 0;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(FTOS_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = REG_OP(2)->float_value;
+                value_zero(REG_OP(1));
+                REG_OP(1)->float_value = fv;
+                float_to_string(&(current_frame->num_context), work1, REG_OP(1));
+                REG_OP(1)->float_value = 0.0;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(FTOI_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = REG_OP(2)->float_value;
+                if (isnan(fv) || isinf(fv) ||
+                    fv < -9223372036854775808.0 || fv >= 9223372036854775808.0) {
+                    value_zero(REG_OP(1));
+                    SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                } else {
+                    value_zero(REG_OP(1));
+                    REG_OP(1)->float_value = fv;
+                    int_from_float(REG_OP(1));
+                    REG_OP(1)->float_value = 0.0;
+                    if (fv != (double)REG_OP(1)->int_value) {
+                        SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                    }
+                }
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(FTOB_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->float_value ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(ITOB_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->int_value ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(STOB_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = (REG_OP(2)->string_length == 1u &&
+                                REG_OP(2)->string_value[0] == '1') ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(STOF_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = 0.0;
+                if (string2float(&fv, REG_OP(2)->string_value, REG_OP(2)->string_length)) {
+                    SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                } else {
+                    value_zero(REG_OP(1));
+                    REG_OP(1)->float_value = fv;
+                }
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(STOBIN_REG_REG, VM_ADVANCE(2);
+            {
+                value *dst = REG_OP(1);
+                value *src = REG_OP(2);
+                if (dst == src) {
+                    if (set_binary(dst, dst->string_value, dst->string_length) != 0) {
+                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+                    } else {
+                        size_t ai;
+                        if (dst->num_attributes && dst->attributes) {
+                            for (ai = 0; ai < dst->num_attributes; ai++)
+                                if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
+                        }
+                        dst->status.all_type_flags = 0;
+                        dst->int_value = 0;
+                        dst->float_value = 0.0;
+                        dst->object_type = 0;
+                        dst->string_length = 0;
+                        string_cache_reset(dst);
+                        RXVM_UTF8_ONLY(
+                            dst->string_chars = 0;
+                            mark_string_normalization_certificates(dst, RXFLAG_LANG_NORMAL_FORM_MASK);
+                        )
+                        dst->num_attributes = 0;
+                        rxvm_value_set_decimal_length(dst, 0u);
+                    }
+                } else {
+                    value_zero(dst);
+                    if (set_binary(dst, src->string_value, src->string_length) != 0) {
+                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+                    }
+                }
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(BINTOS_REG_REG, VM_ADVANCE(2);
+            {
+                value *dst = REG_OP(1);
+                value *src = REG_OP(2);
+                if (!rxvm_value_string_metric_fits(src->binary_length)) {
+                    SET_SIGNAL_MSG(RXSIGNAL_OUT_OF_RANGE,
+                                   "Binary is too large for a string value");
+                } else {
+                    RXVM_UTF8_ONLY(
+                    {
+                        size_t chars = 0;
+                        if (validate_utf8_bytes(src->binary_value, src->binary_length, &chars) != 0) {
+                            SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR,
+                                           "Invalid UTF-8 in binary-to-string conversion");
+                        } else if (dst == src) {
+                            size_t ai;
+                            if (dst->num_attributes && dst->attributes) {
+                                for (ai = 0; ai < dst->num_attributes; ai++)
+                                    if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
+                            }
+                            dst->status.all_type_flags = 0;
+                            dst->int_value = 0;
+                            dst->float_value = 0.0;
+                            dst->object_type = 0;
+                            dst->num_attributes = 0;
+                            rxvm_value_set_decimal_length(dst, 0u);
+                            set_string_from_validated_binary(dst, chars);
+                            dst->binary_length = 0;
+                        } else {
+                            value_zero(dst);
+                            set_known_utf8_string(dst, src->binary_value, src->binary_length, chars);
+                        }
+                    }
+                    )
+                    RXVM_BYTE_ONLY(
+                    if (dst == src) {
+                        size_t ai;
+                        if (dst->num_attributes && dst->attributes) {
+                            for (ai = 0; ai < dst->num_attributes; ai++)
+                                if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
+                        }
+                        dst->status.all_type_flags = 0;
+                        dst->int_value = 0;
+                        dst->float_value = 0.0;
+                        dst->object_type = 0;
+                        dst->num_attributes = 0;
+                        rxvm_value_set_decimal_length(dst, 0u);
+                        set_string_from_validated_binary(dst, dst->binary_length);
+                        dst->binary_length = 0;
+                    } else {
+                        value_zero(dst);
+                        set_known_utf8_string(dst, src->binary_value, src->binary_length, src->binary_length);
+                    }
+                    )
+                }
+            }
+            DISPATCH;
 )
 
 

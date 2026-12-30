@@ -17,11 +17,28 @@ release/broad gate or a concrete finding whose native failure mechanism cannot
 be reproduced or qualified faithfully with focused checks.
 
 An ordinary host may prepare the donor and assemble sealed VM inputs.
+Use the ordinary build's generated RXAS grammar, Level C and G grammar
+bytecode, and pure Rexx compiler modules (including shared modules) in
+the component run. The relative paths must agree between the two builds,
+regardless of the donor location.
 Commands in the instrumented component build use their local native
 producers. In particular, the compiler can load an instrumented plugin
 during a Unicode worker build, and the instrumented Forge owns native
 archive emission. Retain the donor identity for fixture validation.
 See [SAN-QA-034](../SANITIZER-WORKLIST.md#san-qa-034--component-preparation-crosses-the-asan-provider-boundary).
+
+The hosted workflow checks the component inventory before preparing VM
+inputs. Its paired Debug builds use native `-O1` with assertions and debug
+symbols so the ordinary VM can run the self-hosted toolchain efficiently.
+Set `-fsanitize=address` in the component build's `CMAKE_EXE_LINKER_FLAGS`
+as well as the compiler flags. The `crexx` driver reads separate compile
+and link options when it builds a native child program.
+The optional C compiler tests, including the SAN-010 through SAN-012
+regressions, belong to builds with `CREXX_BUILD_LEGACY_RXC` enabled. The
+editor adapter tests require `ENABLE_PARSER_MODE`. Only an explicit `OFF`
+in the recorded build configuration removes the corresponding requirements.
+A missing test for an enabled component fails preparation. The mainline
+still checks the production compilers and bootstrap assembler.
 
 The native component panel requires the five mainframe I/O simulations on
 both hosts. The two handler modes, ordinary and batch streams, and console
@@ -67,14 +84,25 @@ export CREXX_NATIVE_QA=ON
 tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
 ```
 
-By default the command builds `qa-rxvm-inputs`, including the initializer lineage
-fixture, seals the donor and creates two fresh instrumented trees.
+The ordinary Debug compiler and VM build `qa-rxvm-inputs`, including the
+dispatch, copy and RXLean drivers and their shared helpers. Both ASan trees
+take the sealed bytecode and run it with their own instrumented VMs and
+native providers. The dispatch tree enables instruction counts and omits
+LLVM. The runtime tree uses the donor's LLVM configuration. The fixture
+check still compares source, dependencies and other build settings.
+For a component build without an installed bootstrap, CMake takes the
+validator's `bin/library.rxbin` from the ordinary build and checks it
+against `qa-fixtures.json` before use. The validator needs that library
+to check the receiver's own bootstrap inputs. The instrumented VM and
+native providers still come from the receiver.
+In a dedicated owner build, installed Rexx tools can prepare inputs.
+Native provider exporters and Forge stay instrumented.
 For hosted VM qualification, use the verified Stage 1 artifact from the
 same source revision. Configure an ordinary Ninja Debug tree with LLVM
 and `-DCREXX_PORTABLE_BUNDLE="$bundle"` and build `qa-vm-host`. It
 provides the VM, native filesystem and hash providers, their native
 contract writer and two launchers
-for handwritten assembler tests. The runner checks the 30 selected inputs
+for handwritten assembler tests. The runner checks the selected inputs
 against the digest admitted by CMake before sealing the private donor.
 The profiling panel uses the bootstrap's PARSE cursor. The runtime panel
 also takes the linked signal, retirement, reentrancy, initialization and

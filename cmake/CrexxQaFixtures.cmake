@@ -73,7 +73,12 @@ set(CREXX_QA_ADMITTED_VALIDATOR_DIR "${CMAKE_BINARY_DIR}/CMakeFiles/qa-admitted-
 set(CREXX_QA_ADMITTED_VALIDATOR_MAIN "${CREXX_QA_ADMITTED_VALIDATOR_DIR}/sanitizer_fixture_integrity.rxbin")
 set(CREXX_QA_ADMITTED_VALIDATOR_COMMON "${CREXX_QA_ADMITTED_VALIDATOR_DIR}/qa_common.rxbin")
 set(CREXX_QA_ADMITTED_VALIDATOR_SEAL "${CREXX_QA_ADMITTED_VALIDATOR_DIR}/qa-fixtures.json")
+# The validator directory itself signifies a donated pair. A non-VM build
+# may still compile its own validator while using the donor's library.
+set(CREXX_QA_ADMITTED_VALIDATOR_LIB "${CMAKE_BINARY_DIR}/CMakeFiles/qa-admitted-library/library.rxbin")
+set(CREXX_QA_VALIDATOR_LIBRARY "${CMAKE_BINARY_DIR}/stage0/rxfnsb/stage0/library.rxbin")
 foreach(_qfv_prev_admitted IN ITEMS
+        "${CREXX_QA_ADMITTED_VALIDATOR_LIB}"
         "${CREXX_QA_ADMITTED_VALIDATOR_MAIN}"
         "${CREXX_QA_ADMITTED_VALIDATOR_COMMON}"
         "${CREXX_QA_ADMITTED_VALIDATOR_SEAL}")
@@ -172,6 +177,27 @@ if(CREXX_QA_FIXTURE_TREE)
             "${CREXX_QA_ADMITTED_VALIDATOR_SEAL}"
             PERMISSIONS OWNER_READ GROUP_READ WORLD_READ)
         set(CREXX_QA_PREBUILT_VALIDATOR TRUE)
+    endif()
+    # The receiver's seed library itself needs checked copies. Run the
+    # validator with the ordinary build's sealed library to break that cycle.
+    if(CREXX_QA_PROVIDER_BYTECODE)
+        set(CREXX_QA_VALIDATOR_LIBRARY "${CREXX_QA_PROVIDER_BYTECODE}/bin/library.rxbin")
+    elseif(NOT CREXX_BOOTSTRAP_DIR AND EXISTS "${CMAKE_SOURCE_DIR}/interpreter/CMakeLists.txt")
+        set(_qfv_donor_lib "${CREXX_QA_FIXTURE_TREE}/bin/library.rxbin")
+        string(JSON _qfv_lib_sha ERROR_VARIABLE _qfv_lib_error
+            GET "${_qfv_seal_json}" artifacts "bin/library.rxbin")
+        if(_qfv_lib_error OR NOT EXISTS "${_qfv_donor_lib}" OR IS_DIRECTORY "${_qfv_donor_lib}"
+                OR IS_SYMLINK "${_qfv_donor_lib}")
+            message(FATAL_ERROR "External fixture donor requires a sealed regular bin/library.rxbin")
+        endif()
+        set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_qfv_donor_seal}")
+        configure_file("${_qfv_donor_lib}" "${CREXX_QA_ADMITTED_VALIDATOR_LIB}" COPYONLY)
+        file(SHA256 "${CREXX_QA_ADMITTED_VALIDATOR_LIB}" _qfv_actual_lib_sha)
+        if(NOT _qfv_actual_lib_sha STREQUAL _qfv_lib_sha)
+            message(FATAL_ERROR "Donor bin/library.rxbin failed qa-fixtures.json SHA-256 verification")
+        endif()
+        file(CHMOD "${CREXX_QA_ADMITTED_VALIDATOR_LIB}" PERMISSIONS OWNER_READ GROUP_READ WORLD_READ)
+        set(CREXX_QA_VALIDATOR_LIBRARY "${CREXX_QA_ADMITTED_VALIDATOR_LIB}")
     endif()
 elseif(EXISTS "${CMAKE_BINARY_DIR}/.crexx-external-fixtures-used")
     message(FATAL_ERROR
@@ -295,7 +321,8 @@ function(crexx_add_fixture_command)
         list(GET _files 0 _primary)
         if(_primary MATCHES "^tests/memory/[^/]+[.]rxbin$" OR
            _primary MATCHES "^langtools/(rxlink|rxas|rxdas)/ll(rxlink|rxas|rxdas)-linked[.]rxbin$" OR
-           _primary STREQUAL "bin/library.rxbin")
+           _primary STREQUAL "lib/classlib/linked/main/classlib.rxbin" OR
+           _primary STREQUAL "bin/rxfnsg.rxbin" OR _primary STREQUAL "bin/library.rxbin")
             set(_tools)
             set(FIX_DEPENDS)
         elseif(_primary MATCHES "^tests/san002_[^/]+[.]rxbin$" AND NOT CREXX_QA_PROVIDER_SHA256)
@@ -360,23 +387,22 @@ function(crexx_add_fixture_command)
             "${CREXX_BOOTSTRAP_DIR}/bin/rxfs.rxplugin"
             "${CREXX_BOOTSTRAP_DIR}/bin/providers/rx_hash.rxplugin"
             "${_qfv_copy_lib}")
-    elseif(TARGET rxbvm AND TARGET library-unlinked AND TARGET fs AND TARGET _hash)
-        set(_qfv_copy_lib "${CMAKE_BINARY_DIR}/stage0/rxfnsb/stage0/library.rxbin")
+    elseif(EXISTS "${CMAKE_SOURCE_DIR}/interpreter/CMakeLists.txt")
+        # Compiler tests register copies before the VM and provider directories
+        # are configured. CMake resolves TARGET_FILE references at generation.
         set(_qfv_copy_cmd
             "$<TARGET_FILE:rxbvm>" --no-autoload
             "${_qfv_copy_main}"
             "${_qfv_copy_common}"
-            "${_qfv_copy_lib}"
+            "${CREXX_QA_VALIDATOR_LIBRARY}"
             "$<TARGET_FILE:fs>"
             "$<TARGET_FILE:_hash>"
             -a copy --build-dir "${CMAKE_BINARY_DIR}" --files ${_files})
-        list(APPEND _depends rxbvm library-unlinked "${_qfv_copy_lib}" fs _hash)
-    elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/interpreter/CMakeLists.txt")
+        list(APPEND _depends rxbvm "${CREXX_QA_VALIDATOR_LIBRARY}" fs _hash)
+    else()
         # Isolated synthetic CMake macro graph tests (project(... NONE)) emit
         # Ninja dependency edges without configuring interpreter/CMakeLists.txt.
         set(_qfv_copy_cmd "${CMAKE_COMMAND}" -E true)
-    else()
-        message(FATAL_ERROR "Cannot resolve Rexx VM runtime for checked QA fixture copy")
     endif()
     # Resolve the retained tool dependencies in the same stage as the
     # original rule. Seed fixtures precede the finished rxas executable.
@@ -481,9 +507,12 @@ function(crexx_finalize_qa_fixtures)
             set(_qfv_vm "$<TARGET_FILE:rxbvm>")
             set(_qfv_fs_plugin "$<TARGET_FILE:fs>")
             set(_qfv_hash_plugin "$<TARGET_FILE:_hash>")
-            set(_qfv_lib_rxbin "${CMAKE_BINARY_DIR}/stage0/rxfnsb/stage0/library.rxbin")
-            set(_qfv_lib_dir "${CMAKE_BINARY_DIR}/stage0/rxfnsb/stage0")
-            set(_qfv_vm_deps rxbvm library-unlinked "${_qfv_lib_rxbin}" fs _hash)
+            set(_qfv_lib_rxbin "${CREXX_QA_VALIDATOR_LIBRARY}")
+            get_filename_component(_qfv_lib_dir "${_qfv_lib_rxbin}" DIRECTORY)
+            set(_qfv_vm_deps rxbvm fs _hash "${_qfv_lib_rxbin}")
+            if(NOT CREXX_QA_FIXTURE_TREE)
+                list(APPEND _qfv_vm_deps library-unlinked)
+            endif()
         endif()
 
         set(_qfv_prebuilt_donor "${CREXX_QA_PREBUILT_VALIDATOR}")
@@ -510,6 +539,10 @@ function(crexx_finalize_qa_fixtures)
                     "${CREXX_QA_ADMITTED_VALIDATOR_COMMON}"
                     "${CREXX_QA_FIXTURE_TREE}/${_qfv_common_rel}")
         endif()
+        if(_qfv_lib_rxbin STREQUAL CREXX_QA_ADMITTED_VALIDATOR_LIB)
+            list(APPEND _qfv_identity_guard COMMAND "${CMAKE_COMMAND}" -E compare_files
+                "${_qfv_lib_rxbin}" "${CREXX_QA_FIXTURE_TREE}/bin/library.rxbin")
+        endif()
 
         set(_qfv_have_compiler FALSE)
         if(CREXX_BOOTSTRAP_DIR AND TARGET crexx-host-rxc-boot AND TARGET crexx-host-rxas-boot
@@ -527,6 +560,19 @@ function(crexx_finalize_qa_fixtures)
             set(_qfv_have_compiler TRUE)
         endif()
 
+        # A receiver can import the validator while still building the QA
+        # policy tools. Their declarations must have their own producer.
+        if(_qfv_have_compiler AND NOT CREXX_QA_RXVM_ONLY)
+            crexx_add_tool_command(
+                OUTPUT "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_qfv_contracts}"
+                COMMAND "${_qfv_contract_tool}" --rxbin --provider rxfs
+                        "${_qfv_fs_plugin}" -o "${_qfv_contracts}/rxfs.rxbin"
+                COMMAND "${_qfv_contract_tool}" --rxbin --provider rx_hash
+                        "${_qfv_hash_plugin}" -o "${_qfv_contracts}/rx_hash.rxbin"
+                DEPENDS ${_qfv_deps}
+                VERBATIM)
+        endif()
         if(_qfv_prebuilt_donor)
             if(NOT _qfv_vm OR NOT _qfv_lib_rxbin)
                 message(FATAL_ERROR "Cannot resolve host VM runtime for prebuilt sanitizer_fixture_integrity")
@@ -571,15 +617,8 @@ function(crexx_finalize_qa_fixtures)
                 crexx_add_tool_command(
                     OUTPUT "${_qfv_main_rxbin}" "${_qfv_common_rxbin}"
                     BYPRODUCTS
-                        "${_qfv_contracts}/rxfs.rxbin"
-                        "${_qfv_contracts}/rx_hash.rxbin"
                         "${_qfv_dir}/qa_common.rxas"
                         "${_qfv_dir}/sanitizer_fixture_integrity.rxas"
-                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_qfv_contracts}"
-                    COMMAND "${_qfv_contract_tool}" --rxbin --provider rxfs
-                            "${_qfv_fs_plugin}" -o "${_qfv_contracts}/rxfs.rxbin"
-                    COMMAND "${_qfv_contract_tool}" --rxbin --provider rx_hash
-                            "${_qfv_hash_plugin}" -o "${_qfv_contracts}/rx_hash.rxbin"
                     COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                             "${_qfv_rxc}" -x --no-exe-import
                             -i "${_qfv_lib_dir}" -i "${_qfv_contracts}"
@@ -593,6 +632,7 @@ function(crexx_finalize_qa_fixtures)
                     COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                             "${_qfv_rxas}" -o sanitizer_fixture_integrity sanitizer_fixture_integrity
                     DEPENDS ${_qfv_deps}
+                            "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
                             "${CMAKE_SOURCE_DIR}/scripts/lib/qa_common.crexx"
                             "${CMAKE_SOURCE_DIR}/tools/sanitizer_fixture_integrity.crexx"
                     COMMENT "Compiling Rexx QA fixture integrity validator"
@@ -991,6 +1031,10 @@ function(crexx_finalize_qa_fixtures)
     if(CREXX_QA_OWNERS AND TARGET crexx-host-rxlink)
         string(JSON _config SET "${_config}" CREXX_QA_OWNERS "\"ON\"")
     endif()
+    if(CREXX_QA_RXVM_ONLY AND CREXX_QA_FIXTURE_TREE AND CREXX_VM_PROFILING
+            AND NOT TARGET rxvm_jit_orc)
+        string(JSON _config SET "${_config}" CREXX_QA_VM_COUNTS "\"ON\"")
+    endif()
     set(CREXX_QA_LLVM_VERSION "")
     if(TARGET rxvm_jit_orc)
         get_directory_property(CREXX_QA_LLVM_VERSION DIRECTORY "${CMAKE_SOURCE_DIR}/interpreter"
@@ -1015,7 +1059,7 @@ function(crexx_finalize_qa_fixtures)
     list(REMOVE_DUPLICATES _variables)
     foreach(_variable IN LISTS _variables)
         if(_variable MATCHES "^(CREXX_BOOTSTRAP_DIR|CREXX_QA_HOST_SHA256|CREXX_QA_LLVM_VERSION|CREXX_QA_PROVIDER_BYTECODE|CREXX_QA_PROVIDER_SHA256|LLVM_DIR)$" OR
-           _variable MATCHES "^(CMAKE_(C|CXX|EXE_LINKER|SHARED_LINKER|MODULE_LINKER)_FLAGS($|_)|ENABLE_|CREXX_LEVEL_|CREXX_VM_)" OR
+           _variable MATCHES "^(CMAKE_(C|CXX|EXE_LINKER|SHARED_LINKER|MODULE_LINKER)_FLAGS($|_)|ENABLE_|CREXX_LEVEL_|CREXX_VM_|CREXX_BUILD_LEGACY_RXC$)" OR
            _variable MATCHES "^(CMAKE_(BUILD_TYPE|GENERATOR|MAKE_PROGRAM|BINARY_DIR|HOME_DIRECTORY|SYSTEM_NAME|SYSTEM_PROCESSOR|SIZEOF_VOID_P|(C|CXX)_COMPILER(_ID|_VERSION|_TARGET)?|OSX_.*)|DSLSH_SOURCE_DIR|CREXX_QA_FIXTURE_TREE|CREXX_VERSION.*|CREXX_BUILD_(CHANNEL|TIMESTAMP|COMMIT|DIRTY|RESEARCH_COMPILERS|TARGET_IO|RXIR_POC))$")
             set(_value "${${_variable}}")
             string(REPLACE "\\" "\\\\" _value "${_value}")
