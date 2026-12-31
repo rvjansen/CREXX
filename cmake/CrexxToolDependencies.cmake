@@ -2,9 +2,11 @@ include_guard(GLOBAL)
 
 # Both the product and the laptop bootstrap inventory need the same VM
 # targets. Git Bash can launch MSVC, so the shell cannot identify the kit.
+set(CREXX_CONCRETE_VM_TARGETS rxbvm)
 set(CREXX_THREADED_VM_SUPPORTED OFF)
 if(CMAKE_C_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
     set(CREXX_THREADED_VM_SUPPORTED ON)
+    list(APPEND CREXX_CONCRETE_VM_TARGETS rxtvm)
 endif()
 
 # SUBDIRECTORIES lists source paths. Looking one up after configuring it
@@ -227,6 +229,15 @@ function(crexx_define_tool_stamp tool)
         string(APPEND _configuration "${_part} ${_links} $<TARGET_PROPERTY:${_part},LINK_OPTIONS>\n")
     endwhile()
     get_property(_image TARGET "${tool}" PROPERTY CREXX_PACK_INPUT)
+    # The public rxc dispatcher can stay byte-identical when a compiler
+    # changes. Its callers depend on every dialect it can select at runtime.
+    if(tool STREQUAL "rxc")
+        foreach(_compiler IN ITEMS rxc-b rxc-g rxc-c)
+            if(TARGET "${_compiler}")
+                list(APPEND _inputs "${_crexx_stamp_dir}/${_compiler}.stamp")
+            endif()
+        endforeach()
+    endif()
     set(_stem "${_crexx_stamp_dir}/${tool}")
     file(GENERATE OUTPUT "${_stem}.config" CONTENT "${_configuration}")
     add_custom_command(OUTPUT "${_stem}.stamp"

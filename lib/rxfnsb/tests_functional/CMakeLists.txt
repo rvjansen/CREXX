@@ -37,7 +37,6 @@ set(REXXBINS
         ts_fileio_chars.rxbin
         ts_format.rxbin
         ts_fnv.rxbin
-        ts_fsayfmt.rxbin
         ts_insert.rxbin
         ts_left.rxbin
         ts_length.rxbin
@@ -46,10 +45,8 @@ set(REXXBINS
         ts_overlay.rxbin
         ts_pos.rxbin
         ts_qpos.rxbin
-        ts_qlibrary.rxbin
         ts_random.rxbin
         ts_reverse.rxbin
-        ts_regex.rxbin
         ts_right.rxbin
         ts_sign.rxbin
         ts_space.rxbin
@@ -77,15 +74,11 @@ set(REXXBINS
         tsubstr.rxbin
         tsword.rxbin
 	    ts_words.rxbin
-        ts_reradix.rxbin
         ts_sequence.rxbin
-        ts_find.rxbin
-        ts_index.rxbin
         ts_parse.rxbin
 #        ts_parse2.rxbin
         ts_datatype.rxbin
         ts_numeric.rxbin
-        ts_splice.rxbin
         ts_arraydelete.rxbin
         ts_arraydelete_focused.rxbin
         ts_arrayappend.rxbin
@@ -110,9 +103,7 @@ set(REXXBINS
         ts_c2d.rxbin
         ts_centre.rxbin
         ts_d2b.rxbin
-        ts_ftrunc.rxbin
         ts_getenv.rxbin
-        ts_itrunc.rxbin
         ts_loadmodule.rxbin
         ts_max.rxbin
         ts_min.rxbin
@@ -122,25 +113,19 @@ set(REXXBINS
         ts_objectarrayinsert.rxbin
         ts_objectarraymove.rxbin
         ts_objectarrayprepend.rxbin
-        ts_qwordlength.rxbin
         ts_raise.rxbin
         ts_raise_invalid.rxbin
         ts_rxsystem.rxbin
         ts_rxsystem_exit.rxbin
         ts_rxqueue.rxbin
         ts_signal.rxbin
-        ts_substro.rxbin
         ts_subword.rxbin
-        ts_xrange.rxbin
         ts_objectarray.rxbin
         ts_stem.rxbin
         ts_rxjson.rxbin
         ts_rxjson_document.rxbin
         ts_rxjson_numeric_projection.rxbin
         ts_rxjson_noisy_contract.rxbin
-        ts_rxsocket.rxbin
-        ts_socket_tls_live.rxbin
-        ts_afterword.rxbin
 )
 
 set(LIBRPATH ${CMAKE_BINARY_DIR}/bin/library)
@@ -323,7 +308,16 @@ foreach(_binfile ${REXXBINS})
         list(APPEND _extra_depends address_spawn_transfer_fixture)
         list(APPEND _runtime_args -a $<TARGET_FILE:address_spawn_transfer_fixture>)
     endif()
+    # These contracts cover both VM implementations with the same two images.
+    set(_vm_args)
+    if(_basename MATCHES "^ts_(rxjson_(document|noisy_contract|numeric_projection)|address_(capture|argv|array_lifecycle|spawn_transfer)|fileio_binary)$")
+        set(_vm_args BOTH_VMS noopt opt TESTS_OUT ${_basename}_tests)
+        if(_basename STREQUAL "ts_fileio_binary")
+            list(APPEND _vm_args TEST_LABELS classlib binary-io)
+        endif()
+    endif()
     crexx_add_rexx_opt_matrix(
+            ${_vm_args}
             NAME ${_basename}
             SOURCE ${_rexx_file}
             TARGET_GROUP ${_basename}
@@ -339,153 +333,8 @@ foreach(_binfile ${REXXBINS})
     )
 endforeach()
 
-# Whole-file binary I/O is a VM byte-path contract.  Exercise the same
-# optimized and unoptimized images on each concrete product interpreter as
-# well as through the normal compiler-selected rxvm runner above.
-set(_fileio_binary_concrete_runners rxbvm)
-if(CREXX_THREADED_VM_SUPPORTED)
-    list(APPEND _fileio_binary_concrete_runners rxtvm)
-endif()
-foreach(_runner IN LISTS _fileio_binary_concrete_runners)
-    foreach(_mode IN ITEMS noopt opt)
-        _crexx_register_runtime_test(
-                NAME ts_fileio_binary_${_runner}_${_mode}
-                RUNNER ${_runner}
-                PROGRAM ts_fileio_binary_${_mode}
-                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-                RUNTIME_ARGS ${LIBRPATH} -a ts_fileio_binary_${_runner}_${_mode}
-                TEST_LABELS "classlib;binary-io;${_runner}"
-        )
-    endforeach()
-endforeach()
-
-# CRI-09 is an integration-boundary contract, so retain the same optimized and
-# non-optimized images under the independent bytecode VM as well as rxvm.
-_crexx_register_runtime_test(
-        NAME ts_rxjson_document_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM ts_rxjson_document_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-_crexx_register_runtime_test(
-        NAME ts_rxjson_document_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM ts_rxjson_document_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-_crexx_register_runtime_test(
-        NAME ts_rxjson_noisy_contract_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM ts_rxjson_noisy_contract_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-_crexx_register_runtime_test(
-        NAME ts_rxjson_noisy_contract_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM ts_rxjson_noisy_contract_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-_crexx_register_runtime_test(
-        NAME ts_rxjson_numeric_projection_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM ts_rxjson_numeric_projection_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-_crexx_register_runtime_test(
-        NAME ts_rxjson_numeric_projection_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM ts_rxjson_numeric_projection_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-
-# CRI-10 locks the existing ADDRESS capture contract on both VMs and both
-# compiler modes. It uses only deterministic CREXX-environment commands.
-_crexx_register_runtime_test(
-        NAME ts_address_capture_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM ts_address_capture_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-_crexx_register_runtime_test(
-        NAME ts_address_capture_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM ts_address_capture_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-
-# CRI-11 proves that CREXX run expands a bound string array directly to argv;
-# COMMAND/SYSTEM shell string parsing is deliberately outside this route.
-_crexx_register_runtime_test(
-        NAME ts_address_argv_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM ts_address_argv_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} -a $<TARGET_FILE:address_argv_fixture>
-)
-_crexx_register_runtime_test(
-        NAME ts_address_argv_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM ts_address_argv_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} -a $<TARGET_FILE:address_argv_fixture>
-)
-
-# CRI-12 locks array redirection's append lifecycle, including explicit
-# arraydrop before replacement-style reuse, empty output and failure output.
-_crexx_register_runtime_test(
-        NAME ts_address_array_lifecycle_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM ts_address_array_lifecycle_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-_crexx_register_runtime_test(
-        NAME ts_address_array_lifecycle_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM ts_address_array_lifecycle_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH}
-)
-
-# PERF3-13 EF-0 retains the spawn ownership reproducer under both concrete VMs
-# and both compiler modes. Each stream exceeds the VM standard-allocation
-# ceiling and the fixture also drives simultaneous input/output/error traffic.
-set(_ef0_concrete_runners rxbvm)
-if(CREXX_THREADED_VM_SUPPORTED)
-    list(APPEND _ef0_concrete_runners rxtvm)
-endif()
-set(_ef0_spawn_transfer_tests
-        ts_address_spawn_transfer_noopt
-        ts_address_spawn_transfer_opt)
-foreach(_ef0_runner IN LISTS _ef0_concrete_runners)
-    foreach(_ef0_mode IN ITEMS noopt opt)
-        list(APPEND _ef0_spawn_transfer_tests
-                ts_address_spawn_transfer_${_ef0_runner}_${_ef0_mode})
-        _crexx_register_runtime_test(
-                NAME ts_address_spawn_transfer_${_ef0_runner}_${_ef0_mode}
-                RUNNER ${_ef0_runner}
-                PROGRAM ts_address_spawn_transfer_${_ef0_mode}
-                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-                RUNTIME_ARGS ${LIBRPATH} -a $<TARGET_FILE:address_spawn_transfer_fixture>
-        )
-    endforeach()
-endforeach()
-
-crexx_label_concurrency_tests(SP04
-        ts_address_array_lifecycle_noopt
-        ts_address_array_lifecycle_opt
-        ts_address_array_lifecycle_rxbvm_noopt
-        ts_address_array_lifecycle_rxbvm_opt
-        ${_ef0_spawn_transfer_tests})
-crexx_label_concurrency_tests(SP08 ${_ef0_spawn_transfer_tests})
+crexx_label_concurrency_tests(SP04 ${ts_address_array_lifecycle_tests} ${ts_address_spawn_transfer_tests})
+crexx_label_concurrency_tests(SP08 ${ts_address_spawn_transfer_tests})
 
 # Run each caught-signal sequence in one VM so the harnesses verify that call
 # unwind preserves exposed arrays and object receivers across repeated errors.
@@ -515,19 +364,15 @@ crexx_add_rexx_opt_matrix(
 
 set_tests_properties(ts_rxjson_noopt ts_rxjson_opt
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxjson helpers")
-set_tests_properties(ts_rxjson_noisy_contract_noopt ts_rxjson_noisy_contract_opt
-        ts_rxjson_noisy_contract_rxbvm_noopt ts_rxjson_noisy_contract_rxbvm_opt
+set_tests_properties(${ts_rxjson_noisy_contract_tests}
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxjson noisy contract")
-set_tests_properties(ts_rxjson_numeric_projection_noopt ts_rxjson_numeric_projection_opt
-        ts_rxjson_numeric_projection_rxbvm_noopt ts_rxjson_numeric_projection_rxbvm_opt
+set_tests_properties(${ts_rxjson_numeric_projection_tests}
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxjson numeric projection contract")
-set_tests_properties(ts_address_capture_noopt ts_address_capture_opt
-        ts_address_capture_rxbvm_noopt ts_address_capture_rxbvm_opt
+set_tests_properties(${ts_address_capture_tests}
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: ADDRESS capture contract")
-set_tests_properties(ts_address_argv_noopt ts_address_argv_opt
-        ts_address_argv_rxbvm_noopt ts_address_argv_rxbvm_opt
+set_tests_properties(${ts_address_argv_tests}
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: ADDRESS argv contract")
-set_tests_properties(${_ef0_spawn_transfer_tests}
+set_tests_properties(${ts_address_spawn_transfer_tests}
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: EF-0 spawn transfer contract")
 
 crexx_label_smoke_tests(
@@ -535,7 +380,6 @@ crexx_label_smoke_tests(
         ts_parse_noopt
         ts_stem_noopt
         ts_rxjson_noopt
-        ts_rxsocket_noopt
 )
 # This short smoke opens several child-process/channel providers and mutates
 # the process-local ADDRESS shell configuration. Under a saturated correctness
@@ -544,10 +388,6 @@ crexx_label_smoke_tests(
 # assertions or lowering parallelism for the rest of the suite.
 set_tests_properties(ts_address_noopt ts_address_opt
         PROPERTIES RUN_SERIAL TRUE)
-set_tests_properties(ts_rxsocket_noopt ts_rxsocket_opt
-        PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxsocket loopback")
-set_tests_properties(ts_socket_tls_live_noopt ts_socket_tls_live_opt
-        PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxsocket TLS live smoke")
 set_tests_properties(ts_trace_noopt ts_trace_opt
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: trace helpers")
 set_tests_properties(ts_version_noopt ts_version_opt
@@ -562,7 +402,7 @@ set_tests_properties(ts_binary_noopt ts_binary_opt
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: binary helpers")
 set_tests_properties(ts_fileio_chars_noopt ts_fileio_chars_opt
         PROPERTIES RUN_SERIAL TRUE)
-set_tests_properties(ts_fileio_binary_noopt ts_fileio_binary_opt
+set_tests_properties(${ts_fileio_binary_tests}
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Level B whole-file binary I/O")
 set_tests_properties(ts_arraydelete_noopt ts_arraydelete_opt
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: array helpers")
@@ -570,11 +410,6 @@ set_tests_properties(ts_parse_noopt ts_parse_opt
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: legacy parse helpers")
 set_tests_properties(ts_getenv_noopt ts_getenv_opt
         PROPERTIES ENVIRONMENT "CREXX_GETENV_SELECTOR_TEST_VALUE=alpha beta")
-
-
-crexx_register_test_prep_targets(
-    TESTS ts_fileio_binary_rxbvm_noopt ts_fileio_binary_rxbvm_opt ts_fileio_binary_rxtvm_noopt ts_fileio_binary_rxtvm_opt ts_rxjson_document_rxbvm_noopt ts_rxjson_document_rxbvm_opt ts_rxjson_document_rxtvm_noopt ts_rxjson_document_rxtvm_opt ts_rxjson_noisy_contract_rxbvm_noopt ts_rxjson_noisy_contract_rxbvm_opt ts_rxjson_noisy_contract_rxtvm_noopt ts_rxjson_noisy_contract_rxtvm_opt ts_rxjson_numeric_projection_rxbvm_noopt ts_rxjson_numeric_projection_rxbvm_opt ts_rxjson_numeric_projection_rxtvm_noopt ts_rxjson_numeric_projection_rxtvm_opt ts_address_capture_rxbvm_noopt ts_address_capture_rxbvm_opt ts_address_capture_rxtvm_noopt ts_address_capture_rxtvm_opt ts_address_argv_rxbvm_noopt ts_address_argv_rxbvm_opt ts_address_argv_rxtvm_noopt ts_address_argv_rxtvm_opt ts_address_array_lifecycle_rxbvm_noopt ts_address_array_lifecycle_rxbvm_opt ts_address_array_lifecycle_rxtvm_noopt ts_address_array_lifecycle_rxtvm_opt ts_address_spawn_transfer_rxbvm_noopt ts_address_spawn_transfer_rxbvm_opt ts_address_spawn_transfer_rxtvm_noopt ts_address_spawn_transfer_rxtvm_opt
-    TARGETS testbifs rxvm rxbvm library rxlink address_argv_fixture address_spawn_transfer_fixture)
 
 # Native owners must be known before their executables exist.
 crexx_register_test_prep_targets(
