@@ -76,6 +76,38 @@ the Core ZIP. Reuse requires a byte comparison of each extracted `bin` tree
 with a checked installation. Keep relocation, launch, driver and example
 checks on every package.
 
+## Verify the default source build
+
+[Default source build and compiler checks](../../.github/workflows/source-build.yml)
+runs once on Mac ARM for compiler, library and build changes on `develop`.
+It starts without a packaged compiler, builds Ninja's `all` target and
+prepares the smoke and optimiser checks in the same tree. Release mode
+keeps the native VM fast during self-hosted compilation. The Rexx tests
+select their own optimisation modes. On push, CTest runs
+the `source-regression` selection defined in
+[`CrexxQaTiers.cmake`](../../cmake/CrexxQaTiers.cmake). This covers the
+promoted B/G and shared compiler suites on one VM, the focused optimiser
+checks and affected consumers in both compiler modes where available.
+Manual dispatch runs the full smoke and optimiser parity selection once.
+Check these results separately from the installed SDK jobs.
+For delivery, the full platform requirements above still apply.
+
+## Reproduce a full Windows build
+
+Select `windows-build` in **Functional QA** to build the default Ninja
+`all` target from a fresh checkout on MSVC and MinGW. This manual Debug
+check uses no downloaded SDK and publishes no packages.
+
+```sh
+gh workflow run functional-qa.yml --ref develop -f tier=windows-build
+```
+
+To reproduce an earlier revision, add `-f windows_revision="$sha"` with
+the full commit ID. Check the source SHA printed at configuration. Ninja
+continues independent work after errors, so inspect every failed target.
+Check the printed error counts in both `testrexx0` cases as well as the
+exit status. The full functional test suite is a separate selection.
+
 ## Check a published snapshot
 
 After a requested snapshot delivery, verify the remote tag and assets.

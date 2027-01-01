@@ -104,6 +104,13 @@ Linux x64, both Macs and Windows MSVC and MinGW check the installed tools
 and examples. MinGW is a test platform. The normal build verifies unsigned
 downloads and runs CodeQL. Signing and publication require manual selection.
 
+Compiler, library and build changes on `develop` also run the
+[default source build](.github/workflows/source-build.yml) on Apple Silicon.
+It builds all default Ninja targets in Release mode from a clean checkout, then runs focused
+compiler, optimiser and consumer tests. Dispatch the same workflow manually
+for the full smoke and optimiser parity selection. For a full Windows build, select
+`windows-build` in [Functional QA](.github/workflows/functional-qa.yml).
+
 [Pull requests to master](.github/workflows/promotion.yml) build the core
 VMs on Ubuntu, Apple Silicon and Windows MSVC and check the selected SDKs.
 For a component investigation, select its workflow in GitHub Actions and
